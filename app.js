@@ -1,5 +1,5 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v6';
+const WERSJA = 'v7';
 const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
@@ -260,7 +260,7 @@ function tablica() {
   const l = db.treningi.filter(t => t.koniec && imie(t.osoba)).sort((a, b) => b.data.localeCompare(a.data) || b.koniec - a.koniec).slice(0, 10); if (!l.length) return '';
   const m = iso().slice(0, 7), max = Math.max(...l.map(t => t.koniec)); if (max > db.widziane) { db.widziane = max; zapiszTu(); }
   const razem = db.osoby.length > 1 && iso() >= START ? `<div class="maly">W tym miesiącu: ${db.osoby.map(o => `${esc(o.imie)} ${db.treningi.filter(t => t.koniec && t.osoba === o.id && t.data >= START && t.data.startsWith(m)).length}`).join(', ')}</div>` : '';
-  return `<div class="karta"><h3>Kto ćwiczył</h3>${razem}${l.map(t => `<div class="wpis"><div class="wiersz"><b>${esc(imie(t.osoba))}</b><span class="maly">${nowy(t) ? '<span class="nowe">Nowe</span> ' : ''}${kiedyTxt(t.data)}</span></div><div class="maly">${esc(skrot(t))}</div>${ramkaFoto(t)}</div>`).join('')}</div>`;
+  return `<div class="karta"><h3>Kto ćwiczył</h3>${razem}${l.map(t => `<div class="wpis"><div class="wiersz"><b>${esc(imie(t.osoba))}</b><span class="maly">${nowy(t) ? '<span class="nowe">Nowe</span> ' : ''}${kiedyTxt(t.data)}</span></div><div class="maly">${esc(skrot(t))}</div>${ramkaFoto(t)}${t.osoba === db.aktywna ? `<button class="link" data-a="szczegoly" data-id="${esc(t.id)}">Popraw lub usuń</button>` : ''}</div>`).join('')}</div>`;
 }
 const poTreningu = (t, tytul) => arkusz(tytul, `<p>${esc(imie(t.osoba))}, ${kiedyTxt(t.data)}: ${esc(skrot(t))}.</p>${przyciskiFoto(t)}<button class="btn gl" data-a="zamknij">Gotowe</button>`);
 
@@ -631,6 +631,7 @@ const AKCJE = {
   przelacz: d => { db.aktywna = d.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
   wczytaj: () => $('#plik').click(),
   'pow-wlacz': powWlacz, 'pow-wylacz': powWylacz,
+  szczegoly: d => arkusz('Trening', pokazTrening(db.treningi.find(t => t.id === d.id))),
   'foto-dodaj': d => { fotoDla = d.id; $('#fotka').click(); },
   'foto-usun': d => { const t = db.treningi.find(x => x.id === d.id); if (!confirm('Usunąć to zdjęcie?')) return; zdejmijFoto(t); zapisz(); rysuj(); poTreningu(t, 'Zdjęcie usunięte'); },
   'foto-duze': d => { if (urle.has(d.foto)) arkusz('Zdjęcie z treningu', `<img class="duze" src="${urle.get(d.foto)}" alt="Zdjęcie z treningu">`); },
