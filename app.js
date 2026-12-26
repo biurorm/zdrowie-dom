@@ -1,5 +1,5 @@
-// Zdrowie: treningi, waga, wyniki badań. Dane wyłącznie w telefonie (localStorage), przenoszenie plikiem kopii.
-const WERSJA = 'v1';
+// Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
+const WERSJA = 'v2';
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
 // [id, nazwa, partia, typ]; typ: sila = kg i powtórzenia, czas = minuty i km. ID są stałe, nie zmieniać.
@@ -30,11 +30,12 @@ const odm = (n, a, b, c) => n === 1 ? a : (n % 10 >= 2 && n % 10 <= 4 && !(n % 1
 const treningow = n => `${n} ${odm(n, 'trening', 'treningi', 'treningów')}`;
 
 // ---------- dane ----------
-const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, kopia: null });
+const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, konto: null, wyslane: {}, od: null });
 let db = PUSTA(), zepsute = false;
 try { const s = localStorage.getItem(KLUCZ); if (s) db = { ...PUSTA(), ...JSON.parse(s) }; }
 catch (e) { zepsute = true; }
-function zapisz() {
+function zapisz() { zapiszTu(); planujSync(); }
+function zapiszTu() {
   if (zepsute) return;
   try { localStorage.setItem(KLUCZ, JSON.stringify(db)); }
   catch (e) { toast('Nie udało się zapisać. Zrób kopię danych w ustawieniach.'); }
@@ -68,37 +69,38 @@ function arkusz(tytul, html) {
   $('#tlo').hidden = $('#arkusz').hidden = false; $('#arkusz').scrollTop = 0;
   $('#arkusz [data-a=zamknij]').focus({ preventScroll: true });
 }
-function zamknij() { $('#tlo').hidden = $('#arkusz').hidden = true; if (powrot && powrot.isConnected) powrot.focus({ preventScroll: true }); }
+function zamknij() { $('#tlo').hidden = $('#arkusz').hidden = true; if (czekaRys) setTimeout(() => { if (czekaRys) odswiez(); }, 0); if (powrot && powrot.isConnected) powrot.focus({ preventScroll: true }); }
 
 function rysuj() {
-  const o = osoba();
+  const o = db.konto && osoba();
   $('#tabs').hidden = $('#btn-osoba').hidden = $('#btn-ust').hidden = !o;
   if (zepsute) { $('#ekran').innerHTML = '<div class="karta"><h3>Nie mogę odczytać zapisanych danych</h3><p>Niczego nie nadpisuję. Zamknij aplikację i otwórz ją ponownie. Jeśli to nie pomoże, potrzebna będzie ostatnia kopia.</p></div>'; return; }
+  if (!db.konto) { $('#ekran').innerHTML = `<div class="karta"><h2>Zaloguj się</h2><p>Ten sam e-mail i hasło co w Zadaniach RM. Tylko Ty widzisz te dane, biuro nie ma do nich dostępu.</p>${formLogin()}</div>`; return; }
   if (!o) { $('#ekran').innerHTML = powitanie(); return; }
   $('#btn-osoba').textContent = o.imie;
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('#ekran').innerHTML = { trening: eTrening, miesiac: eMiesiac, cwiczenia: eCwiczenia, waga: eWaga, badania: eBadania }[tab]();
+  if (sync.login) $('#ekran').insertAdjacentHTML('afterbegin', '<div class="karta"><h3>Logowanie wygasło</h3><div class="maly">Zapisy zostają w telefonie. Zaloguj się, żeby trafiły też na konto.</div><button class="btn" data-a="login">Zaloguj się</button></div>');
   ekranWlaczony();
 }
+const formLogin = () => `<form data-f="login"><label>E-mail <input type="email" name="email" autocomplete="username" autocapitalize="off" required></label><label>Hasło <input type="password" name="haslo" autocomplete="current-password" required></label><button class="btn gl">Zaloguj</button><div class="stan poza" role="alert" id="login-blad"></div></form>`;
 const powitanie = () => `<div class="karta"><h2>Dziennik zdrowia</h2>
-  <p>Treningi, waga i wyniki badań w jednym miejscu. Dane zostają w tym telefonie.</p>
+  <p>Treningi, waga i wyniki badań w jednym miejscu. Zapisują się na Twoim koncie i działają też bez zasięgu.</p>
   <form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label>
   <label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label>
   <button class="btn gl">Zaczynamy</button></form>
-  <button class="btn" data-a="wczytaj">Mam kopię z innego telefonu</button></div>`;
+  <button class="btn" data-a="wczytaj">Mam plik kopii</button></div>`;
 
 function eTrening() {
-  const t = edycja ? db.treningi.find(x => x.id === edycja) : trwajacy();
+  const t = biezacy();
   if (t) return edytor(t);
   const lista = moje(), m = lista.filter(x => x.data.startsWith(iso().slice(0, 7))).length, c = osoba().cel;
-  const kopia = (lista.length >= 4 || badania().length) && (!db.kopia || Date.now() - db.kopia > 30 * 864e5);
   return `<div class="karta"><div class="maly">W tym miesiącu</div>
     <div class="duza">${m} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
     <div class="pasek"><div style="width:${Math.min(100, m / c * 100)}%"></div></div>
     <div class="maly">${lista[0] ? `Ostatni: ${dzienTxt(lista[0].data)}` : 'Pierwszy trening jeszcze przed Tobą.'}</div>
     <button class="btn gl" data-a="start">Zacznij trening</button>
     ${lista.length ? '' : '<button class="btn" data-a="start-zestaw">Zacznij z gotową listą na całe ciało</button>'}</div>
-    ${kopia ? `<div class="karta"><h3>Zrób kopię danych</h3><div class="maly">${db.kopia ? 'Ostatnia ma ponad 30 dni.' : 'Nie ma jeszcze żadnej.'} Bez niej zgubiony telefon to zgubiona historia.</div><button class="btn" data-a="kopia">Zapisz kopię</button></div>` : ''}
     ${lista.length ? `<div class="karta"><h3>Powtórz trening</h3>${lista.slice(0, 5).map(x => `<button class="poz" data-a="powtorz" data-id="${x.id}"><span>${esc(opis(x))}<span class="maly">${dzienTxt(x.data)}</span></span><span class="prawo">↻</span></button>`).join('')}</div>` : ''}`;
 }
 const opis = t => { const p = [...new Set(t.poz.map(p => cw(p.cw).partia))]; return p.join(', ') || 'Trening'; };
@@ -251,10 +253,16 @@ async function ekranWlaczony() { // telefon nie gaśnie w trakcie treningu
   try { blokada = await navigator.wakeLock.request('screen'); blokada.addEventListener('release', () => blokada = null); } catch (e) {}
   blokadaTrwa = false;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) ekranWlaczony(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; ekranWlaczony(); planujSync(0); });
+window.addEventListener('online', () => planujSync(0));
 
 // ---------- akcje ----------
-const biezacy = () => edycja ? db.treningi.find(x => x.id === edycja) : trwajacy();
+const biezacy = () => edycja || trwajacy(); // edycja = robocza kopia zakończonego treningu
+function zapiszEdycje() {
+  if (!edycja.poz.some(p => p.serie.some(s => s.ok))) { toast('Zostaw przynajmniej jedną odhaczoną serię'); return false; }
+  posprzataj(edycja); const i = db.treningi.findIndex(x => x.id === edycja.id); if (i >= 0) db.treningi[i] = edycja;
+  edycja = null; zapisz(); return true;
+}
 function nowaPoz(id, t) { const h = historia(id, t.id)[0], cz = cw(id).typ === 'czas'; return { cw: id, serie: h ? h.serie.map(s => ({ a: s.a, b: s.b, ok: false })) : [...Array(cz ? 1 : 3)].map(() => ({ a: null, b: null, ok: false })) }; }
 function start(ids) {
   if (trwajacy()) return;
@@ -280,16 +288,17 @@ function ustawienia() {
     <div class="para"><label>Treningi w miesiącu <input name="cel" inputmode="numeric" value="${o.cel}" required></label><label>Docelowa waga (kg) <input name="celWaga" inputmode="decimal" value="${pl(o.celWaga)}" placeholder="bez celu"></label></div>
     <label>Przerwa między seriami <select name="przerwa">${[[0, 'bez odliczania'], [60, '1 minuta'], [90, '1,5 minuty'], [120, '2 minuty'], [180, '3 minuty']].map(([v, n]) => `<option value="${v}" ${db.przerwa === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <button class="btn gl">Zapisz ustawienia</button></form>
-    <h3 style="margin-top:24px">Kopia danych</h3><div class="maly">Dane są tylko w tym telefonie. ${db.kopia ? `Ostatnia kopia: ${dzienTxt(iso(new Date(db.kopia)))}.` : 'Nie ma jeszcze kopii.'} Plik z drugiego telefonu dołącza się do Twoich danych.</div>
+    <h3 style="margin-top:24px">Konto</h3><div class="maly">${stanSync()}</div><button class="btn" data-a="wyloguj">Wyloguj</button>
+    <h3 style="margin-top:24px">Kopia w pliku</h3><div class="maly">Dodatkowe zabezpieczenie. Plik nie jest zaszyfrowany, trzymaj go w prywatnym miejscu.</div>
     <button class="btn" data-a="kopia">Zapisz kopię</button><button class="btn" data-a="wczytaj">Wczytaj kopię</button>`);
 }
 async function kopia() {
-  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ })], nazwa, { type: 'application/json' });
+  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ, konto: undefined, wyslane: undefined, od: undefined })], nazwa, { type: 'application/json' });
   try {
     if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [plik] })) await navigator.share({ files: [plik] });
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(plik); a.download = nazwa; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
   } catch (e) { toast(e.name === 'AbortError' ? 'Kopia niezapisana' : 'Nie udało się zapisać kopii'); return; }
-  db.kopia = Date.now(); zapisz(); rysuj(); toast('Kopia gotowa');
+  toast('Kopia gotowa');
 }
 const tekst = (x, n) => typeof x === 'string' && x.length > 0 && x.length <= n, dataOk = x => /^\d{4}-\d\d-\d\d$/.test(x), idOk = x => /^[a-z0-9-]{1,40}$/.test(x), licz0 = x => x == null || (typeof x === 'number' && x >= 0 && x < 10000);
 const DOBRE = {
@@ -309,15 +318,106 @@ function polacz(n) {
     db[k] = [...m.values()].filter(x => !us.has(x.id));
   }
   db.usuniete = [...us];
-  // jeden trwający trening na osobę i jeden pomiar wagi na dzień
-  const w = new Map(); db.wagi.sort((a, b) => (a.zm || 0) - (b.zm || 0)).forEach(x => w.set(x.osoba + x.data, x)); db.wagi = [...w.values()];
+  uporzadkuj();
+}
+// jeden trwający trening na osobę i jeden pomiar wagi na dzień (nowszy wygrywa)
+function uporzadkuj() {
+  const w = new Map(); [...db.wagi].sort((a, b) => (a.zm || 0) - (b.zm || 0)).forEach(x => { const s = w.get(x.osoba + x.data); if (s) usun('wagi', s.id); w.set(x.osoba + x.data, x); });
   const trw = new Set(); db.treningi = db.treningi.filter(t => t.koniec || (!trw.has(t.osoba) && trw.add(t.osoba)));
   if (!osoba()) db.aktywna = db.osoby[0]?.id || null;
+}
+
+// ---------- konto i synchronizacja ----------
+// Każdy zapis to osobny wiersz. Najpierw pobieramy nowsze z konta, potem wysyłamy swoje; nowsza zmiana wygrywa, usunięcie jest ostateczne.
+const CFG = window.RM_CONFIG || {};
+const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'zdrowie-konto' } }) : null;
+const sync = { trwa: false, znowu: false, login: false, blad: '', kiedy: 0, t: 0 };
+const doWyslania = () => [
+  ...Object.keys(DOBRE).flatMap(k => db[k].filter(x => (k !== 'treningi' || x.koniec) && db.wyslane[x.id] !== (x.zm || 0)).map(x => ({ id: x.id, rodzaj: k, dane: x, zm: x.zm || 0, usuniete: false }))),
+  ...db.usuniete.filter(id => db.wyslane[id] !== 'x').map(id => ({ id, rodzaj: 'usuniete', dane: null, zm: Date.now(), usuniete: true }))];
+function stanSync() {
+  const n = doWyslania().length;
+  return sync.login ? 'Logowanie wygasło, zaloguj się ponownie.' : n || sync.blad ? `Czeka na wysłanie: ${n}. ${sync.blad || 'Wyślę, gdy będzie internet.'}` : 'Wszystko zapisane na koncie.';
+}
+const planujSync = (ms = 1500) => { if (!db.konto) return; clearTimeout(sync.t); sync.t = setTimeout(synchronizuj, ms); };
+async function pobierzWiersze(od) {
+  let w = [];
+  for (let n = 0; ; n += 1000) {
+    let q = sb.from('zdrowie_rekordy').select('id,rodzaj,dane,zm,usuniete,serwer').order('serwer').order('id').range(n, n + 999);
+    if (od) q = q.gte('serwer', new Date(Date.parse(od) - 60000).toISOString());
+    const { data, error } = await q; if (error) throw error;
+    w = w.concat(data); if (data.length < 1000) return w;
+  }
+}
+function zastosuj(w) {
+  let zmiana = false; const us = new Set(db.usuniete);
+  for (const r of w) {
+    if (r.usuniete) {
+      if (!us.has(r.id)) { us.add(r.id); db.usuniete.push(r.id); for (const k of Object.keys(DOBRE)) db[k] = db[k].filter(x => x.id !== r.id); zmiana = true; }
+      db.wyslane[r.id] = 'x'; continue;
+    }
+    const k = r.rodzaj, x = r.dane; if (us.has(r.id) || !DOBRE[k] || !x || x.id !== r.id || !idOk(x.id) || !DOBRE[k](x)) continue;
+    const i = db[k].findIndex(y => y.id === x.id);
+    if (i < 0) { db[k].push(x); zmiana = true; } else if ((x.zm || 0) > (db[k][i].zm || 0)) { db[k][i] = x; zmiana = true; }
+    db.wyslane[r.id] = x.zm || 0;
+  }
+  if (w.length) db.od = w.at(-1).serwer;
+  uporzadkuj(); return zmiana;
+}
+async function synchronizuj() {
+  if (!sb || !db.konto) return;
+  if (sync.trwa) { sync.znowu = true; return; }
+  sync.trwa = true; const k = db.konto;
+  try {
+    const { data, error } = await sb.auth.getSession(); if (db.konto !== k) return;
+    if (!data.session) { if (error?.name === 'AuthRetryableFetchError' || !navigator.onLine) throw error || new Error('offline'); if (!sync.login) { sync.login = true; odswiez(); } return; }
+    if (data.session.user.id !== k) return;
+    if (sync.login) { sync.login = false; odswiez(); }
+    const w = await pobierzWiersze(db.od); if (db.konto !== k) return;
+    const zmiana = zastosuj(w); zapiszTu(); if (zmiana) odswiez();
+    const wys = doWyslania();
+    for (let i = 0; i < wys.length; i += 200) {
+      const cz = wys.slice(i, i + 200), { error: e } = await sb.from('zdrowie_rekordy').upsert(cz.map(r => ({ ...r, user_id: k })), { onConflict: 'user_id,id' });
+      if (db.konto !== k) return; if (e) throw e;
+      cz.forEach(r => db.wyslane[r.id] = r.usuniete ? 'x' : r.zm); zapiszTu();
+    }
+    sync.blad = '';
+  } catch (e) { sync.blad = navigator.onLine ? 'Nie udało się połączyć z kontem, spróbuję ponownie.' : 'Brak internetu, wyślę później.'; }
+  finally { sync.trwa = false; if (sync.znowu) { sync.znowu = false; planujSync(); } }
+}
+// nie przerysowuj w trakcie pisania ani pod otwartym arkuszem
+let czekaRys = false;
+const zajety = () => !$('#arkusz').hidden || ['INPUT', 'SELECT'].includes(document.activeElement?.tagName);
+function odswiez() { if (zajety()) czekaRys = true; else { czekaRys = false; rysuj(); } }
+document.addEventListener('focusout', () => setTimeout(() => { if (czekaRys) odswiez(); }, 300));
+async function zaloguj(email, haslo) {
+  if (!sb) throw new Error('Do logowania potrzebny jest internet. Otwórz aplikację ponownie.');
+  const { data, error } = await sb.auth.signInWithPassword({ email: email.trim().toLowerCase(), password: haslo });
+  if (error) throw new Error(/invalid login/i.test(error.message) ? 'Zły e-mail albo hasło' : 'Nie udało się zalogować. Sprawdź internet.');
+  const id = data.user.id;
+  try {
+    if (db.konto && db.konto !== id) throw new Error('Ten telefon ma dane innego konta. Najpierw się wyloguj.');
+    let w; try { w = await pobierzWiersze(null); } catch (e) { throw new Error(['PGRST205', '42P01'].includes(e.code) ? 'Baza nie jest jeszcze gotowa (setup.sql)' : 'Nie udało się pobrać danych. Spróbuj ponownie.'); }
+    if (!db.konto) { // zapisy sprzed logowania: to samo imię = ta sama osoba
+      db.wyslane = {}; const us = new Set(w.filter(r => r.usuniete).map(r => r.id));
+      for (const r of w.filter(r => r.rodzaj === 'osoby' && !us.has(r.id))) {
+        const o = db.osoby.find(x => x.id !== r.id && goly(x.imie) === goly(r.dane.imie || '')); if (!o || db.osoby.some(x => x.id === r.id)) continue;
+        for (const l of ['treningi', 'wagi', 'badania']) db[l].forEach(x => { if (x.osoba === o.id) x.osoba = r.id; });
+        db.osoby = db.osoby.filter(x => x !== o); if (db.aktywna === o.id) db.aktywna = r.id;
+      }
+    }
+    db.konto = id; sync.login = false; zastosuj(w); zapiszTu();
+  } catch (e) { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); throw e; }
+}
+async function wyloguj() {
+  await synchronizuj(); const n = doWyslania().length + db.treningi.filter(t => !t.koniec).length;
+  if (!confirm(n ? `Niewysłane zapisy: ${n}. Po wylogowaniu przepadną. Wylogować mimo to?` : 'Wylogować? Dane znikną z tego telefonu, na koncie zostają.')) return;
+  clearTimeout(sync.t); przerwaStop(); edycja = null; db = PUSTA(); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
 }
 const celOk = v => { const n = Math.round(liczba(v) || 0); return n >= 1 && n <= 31 ? n : null; };
 
 const AKCJE = {
-  zamknij, wybierz: wybor, ustawienia, kopia, 'przerwa-stop': przerwaStop,
+  zamknij, wyloguj, login: () => arkusz('Zaloguj się', formLogin()), wybierz: wybor, ustawienia, kopia, 'przerwa-stop': przerwaStop,
   'przerwa-plus': () => przerwaStart(Math.max(0, Math.ceil((przKoniec - Date.now()) / 1000)) + 30),
   start: () => start([]), 'start-zestaw': () => start(NA_START),
   powtorz: d => { const t = db.treningi.find(x => x.id === d.id); start([...new Set(t.poz.map(p => p.cw))]); },
@@ -328,7 +428,7 @@ const AKCJE = {
     if (wpis && !confirm(`Nieodhaczone serie: ${wpis}. Zakończyć bez nich?`)) return;
     posprzataj(t); t.koniec = Date.now(); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); toast('Trening zapisany');
   },
-  'zapisz-edycje': () => { const t = biezacy(); if (!t.poz.some(p => p.serie.some(s => s.ok))) return toast('Zostaw przynajmniej jedną odhaczoną serię'); posprzataj(t); edycja = null; zapisz(); tab = 'miesiac'; rysuj(); scrollTo(0, 0); toast('Zmiany zapisane'); },
+  'zapisz-edycje': () => { if (!zapiszEdycje()) return; tab = 'miesiac'; rysuj(); scrollTo(0, 0); toast('Zmiany zapisane'); },
   'dodaj-cw': d => { const t = biezacy(); t.poz.push(nowaPoz(d.id, t)); zapisz(); zamknij(); rysuj(); [...document.querySelectorAll('.seria.nagl')].at(-1).closest('.karta').scrollIntoView({ block: 'center' }); },
   'usun-cw': d => { const t = biezacy(), p = t.poz[d.i]; if (p.serie.some(s => s.ok) && !confirm(`Usunąć „${cw(p.cw).nazwa}” z treningu?`)) return; t.poz.splice(d.i, 1); zapisz(); rysuj(); },
   seria: d => { const p = biezacy().poz[d.i], o = p.serie.at(-1); p.serie.push({ a: o?.a ?? null, b: o?.b ?? null, ok: false }); zapisz(); rysuj(); },
@@ -348,7 +448,7 @@ const AKCJE = {
   },
   mies: d => { const [r, m] = miesiac.split('-').map(Number); miesiac = iso(new Date(r, m - 1 + +d.k, 1)).slice(0, 7); rysuj(); },
   dzien: d => arkusz('Trening', moje().filter(t => t.data === d.d).map(pokazTrening).join('')),
-  edytuj: d => { edycja = d.id; tab = 'trening'; zamknij(); przerwaStop(); rysuj(); scrollTo(0, 0); },
+  edytuj: d => { edycja = JSON.parse(JSON.stringify(db.treningi.find(t => t.id === d.id))); tab = 'trening'; zamknij(); przerwaStop(); rysuj(); scrollTo(0, 0); },
   'usun-trening': d => { if (confirm('Usunąć ten trening na stałe?')) { usun('treningi', d.id); zapisz(); zamknij(); rysuj(); } },
   postep: d => {
     const c = cw(d.id), m = miara(d.id), h = historia(d.id); if (!h.length) return;
@@ -373,6 +473,11 @@ const AKCJE = {
   },
 };
 const FORMY = {
+  login: async (f, form) => {
+    const b = form.querySelector('button'), bl = form.querySelector('#login-blad'); bl.textContent = ''; b.disabled = true; b.textContent = 'Loguję…';
+    try { await zaloguj(f.email, f.haslo); document.activeElement?.blur?.(); if (!$('#arkusz').hidden) zamknij(); rysuj(); planujSync(0); }
+    catch (e) { bl.textContent = e.message; b.disabled = false; b.textContent = 'Zaloguj'; }
+  },
   osoba: f => { const cel = celOk(f.cel); if (!f.imie.trim()) return toast('Wpisz imię'); if (!cel) return toast('Cel: od 1 do 31 treningów'); const o = { id: nid(), imie: f.imie.trim(), cel, celWaga: null, zm: Date.now() }; db.osoby.push(o); db.aktywna = o.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
   waga: f => {
     const kg = liczba(f.kg); if (!kg || kg < 30 || kg > 300) return toast('Wpisz wagę od 30 do 300 kg'); if (f.data > iso()) return toast('Ta data jest w przyszłości');
@@ -401,7 +506,7 @@ const FORMY = {
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a],[data-tab]'); if (!b) return;
-  if (b.dataset.tab) { if (edycja) { posprzataj(biezacy()); if (!biezacy().poz.length) return toast('Zostaw przynajmniej jedną odhaczoną serię'); edycja = null; zapisz(); } tab = b.dataset.tab; rysuj(); scrollTo(0, 0); return; }
+  if (b.dataset.tab) { if (edycja && !zapiszEdycje()) return; tab = b.dataset.tab; rysuj(); scrollTo(0, 0); return; }
   AKCJE[b.dataset.a]?.(b.dataset);
 });
 document.addEventListener('submit', e => { e.preventDefault(); FORMY[e.target.dataset.f]?.(Object.fromEntries(new FormData(e.target, e.submitter)), e.target); });
@@ -424,7 +529,7 @@ document.addEventListener('focusin', e => { if (e.target.dataset.s) e.target.sel
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#arkusz').hidden) zamknij(); });
 
 document.querySelectorAll('[data-wersja]').forEach(e => e.textContent = WERSJA);
-rysuj();
+rysuj(); planujSync(0);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const mial = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});

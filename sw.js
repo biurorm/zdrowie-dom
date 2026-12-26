@@ -1,7 +1,7 @@
 // Service Worker, działanie offline
 // Strategia: najpierw sieć (nowa wersja wchodzi od razu), bez zasięgu z pamięci.
-const CACHE = 'zdrowie-dom-v1';
-const FILES = ['./', './index.html', './style.css', './app.js', './manifest.json', 
+const CACHE = 'zdrowie-dom-v2';
+const FILES = ['./', './index.html', './style.css', './app.js', './config.js', './vendor/supabase.js', './manifest.json', 
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
