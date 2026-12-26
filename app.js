@@ -1,0 +1,432 @@
+// Zdrowie: treningi, waga, wyniki badań. Dane wyłącznie w telefonie (localStorage), przenoszenie plikiem kopii.
+const WERSJA = 'v1';
+const KLUCZ = 'zdrowie-dom';
+const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
+// [id, nazwa, partia, typ]; typ: sila = kg i powtórzenia, czas = minuty i km. ID są stałe, nie zmieniać.
+const WBUDOWANE = [
+  ['przysiad', 'Przysiad ze sztangą', 0], ['suwnica', 'Wypychanie nóg na suwnicy', 0], ['prostowanie-nog', 'Prostowanie nóg na maszynie', 0],
+  ['uginanie-nog', 'Uginanie nóg na maszynie', 0], ['wykroki', 'Wykroki', 0], ['hip-thrust', 'Unoszenie bioder (hip thrust)', 0],
+  ['rdl', 'Martwy ciąg na prostych nogach', 0], ['lydki', 'Wspięcia na palce', 0], ['przywodziciele', 'Przywodziciele na maszynie', 0], ['odwodziciele', 'Odwodziciele na maszynie', 0],
+  ['wyciskanie', 'Wyciskanie sztangi na ławce', 1], ['wyciskanie-hantli', 'Wyciskanie hantli na ławce', 1], ['wyciskanie-maszyna', 'Wyciskanie na maszynie, klatka', 1],
+  ['rozpietki', 'Rozpiętki', 1], ['pompki', 'Pompki', 1],
+  ['martwy-ciag', 'Martwy ciąg', 2], ['sciaganie', 'Ściąganie drążka do klatki', 2], ['wioslowanie-wyciag', 'Przyciąganie wyciągu siedząc', 2],
+  ['wioslowanie', 'Wiosłowanie hantlem', 2], ['podciaganie', 'Podciąganie na drążku', 2],
+  ['barki-wyciskanie', 'Wyciskanie hantli nad głowę', 3], ['barki-boki', 'Unoszenie hantli bokiem', 3], ['barki-tyl', 'Odwrotne rozpiętki', 3],
+  ['biceps', 'Uginanie ramion z hantlami', 4], ['biceps-sztanga', 'Uginanie ramion ze sztangą', 4], ['triceps', 'Prostowanie ramion na wyciągu', 4], ['dipy', 'Pompki na poręczach', 4],
+  ['brzuszki', 'Brzuszki', 5], ['nogi-zwis', 'Unoszenie nóg w zwisie', 5], ['plank', 'Deska (plank)', 5, 'czas'],
+  ['bieznia', 'Bieżnia', 6, 'czas'], ['rower', 'Rower stacjonarny', 6, 'czas'], ['orbitrek', 'Orbitrek', 6, 'czas'], ['wioslarz', 'Wioślarz', 6, 'czas'], ['schody', 'Schody', 6, 'czas'],
+].map(([id, nazwa, p, typ]) => ({ id, nazwa, partia: PARTIE[p], typ: typ || 'sila' }));
+const NA_START = ['bieznia', 'suwnica', 'wyciskanie-maszyna', 'sciaganie', 'barki-wyciskanie', 'brzuszki'];
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const iso = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const zIso = s => { const [r, m, d] = s.split('-').map(Number); return new Date(r, m - 1, d, 12); };
+const dzienTxt = s => zIso(s).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short', ...(s.slice(0, 4) !== iso().slice(0, 4) && { year: 'numeric' }) });
+const liczba = t => { const s = String(t).trim().replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) && n >= 0 && n < 10000 ? Math.round(n * 100) / 100 : null; };
+const pl = n => n == null ? '' : Number(n).toLocaleString('pl-PL', { maximumFractionDigits: 3, useGrouping: false });
+const odm = (n, a, b, c) => n === 1 ? a : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14)) ? b : c;
+const treningow = n => `${n} ${odm(n, 'trening', 'treningi', 'treningów')}`;
+
+// ---------- dane ----------
+const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, kopia: null });
+let db = PUSTA(), zepsute = false;
+try { const s = localStorage.getItem(KLUCZ); if (s) db = { ...PUSTA(), ...JSON.parse(s) }; }
+catch (e) { zepsute = true; }
+function zapisz() {
+  if (zepsute) return;
+  try { localStorage.setItem(KLUCZ, JSON.stringify(db)); }
+  catch (e) { toast('Nie udało się zapisać. Zrób kopię danych w ustawieniach.'); }
+}
+const osoba = () => db.osoby.find(o => o.id === db.aktywna);
+const wszystkieCw = () => [...WBUDOWANE, ...db.cwiczenia];
+const cw = id => wszystkieCw().find(c => c.id === id) || { id, nazwa: 'Usunięte ćwiczenie', partia: 'Inne', typ: 'sila' };
+const moje = () => db.treningi.filter(t => t.osoba === db.aktywna && t.koniec).sort((a, b) => b.data.localeCompare(a.data) || b.start - a.start);
+const trwajacy = () => db.treningi.find(t => t.osoba === db.aktywna && !t.koniec);
+const wagi = () => db.wagi.filter(w => w.osoba === db.aktywna).sort((a, b) => a.data.localeCompare(b.data));
+const usun = (lista, id) => { db[lista] = db[lista].filter(x => x.id !== id); db.usuniete.push(id); };
+const historia = (id, poza) => moje().filter(t => t.id !== poza).flatMap(t => { const p = t.poz.filter(p => p.cw === id).flatMap(p => p.serie.filter(s => s.ok)); return p.length ? [{ data: t.data, serie: p }] : []; });
+const seriaTxt = (s, typ) => typ === 'czas' ? `${pl(s.a)} min${s.b ? `, ${pl(s.b)} km` : ''}` : s.a ? `${pl(s.a)} kg × ${pl(s.b)}` : `${pl(s.b)} powt.`;
+const serieTxt = (ss, typ) => ss.map(s => seriaTxt(s, typ)).join(' · ');
+// Miara postępu: czas = minuty razem, siła = największy ciężar, a bez ciężaru najwięcej powtórzeń
+function miara(id) {
+  const h = historia(id), typ = cw(id).typ;
+  if (typ === 'czas') return { jedn: 'min', nazwa: 'Minuty na treningu', pkt: h.map(x => ({ data: x.data, y: x.serie.reduce((a, s) => a + (s.a || 0), 0) })).reverse() };
+  const kg = h.some(x => x.serie.some(s => s.a > 0));
+  return { jedn: kg ? 'kg' : 'powt.', nazwa: kg ? 'Największy ciężar na treningu' : 'Najwięcej powtórzeń w serii', pkt: h.map(x => ({ data: x.data, y: Math.max(...x.serie.map(s => (kg ? s.a : s.b) || 0)) })).reverse() };
+}
+
+// ---------- stan ekranu ----------
+let tab = 'trening', edycja = null, miesiac = iso().slice(0, 7), szukaj = '', cel = null;
+let toastT;
+function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 3000); }
+let powrot = null;
+function arkusz(tytul, html) {
+  if ($('#arkusz').hidden) powrot = document.activeElement;
+  $('#ark-tytul').textContent = tytul; $('#ark-tresc').innerHTML = html;
+  $('#tlo').hidden = $('#arkusz').hidden = false; $('#arkusz').scrollTop = 0;
+  $('#arkusz [data-a=zamknij]').focus({ preventScroll: true });
+}
+function zamknij() { $('#tlo').hidden = $('#arkusz').hidden = true; if (powrot && powrot.isConnected) powrot.focus({ preventScroll: true }); }
+
+function rysuj() {
+  const o = osoba();
+  $('#tabs').hidden = $('#btn-osoba').hidden = $('#btn-ust').hidden = !o;
+  if (zepsute) { $('#ekran').innerHTML = '<div class="karta"><h3>Nie mogę odczytać zapisanych danych</h3><p>Niczego nie nadpisuję. Zamknij aplikację i otwórz ją ponownie. Jeśli to nie pomoże, potrzebna będzie ostatnia kopia.</p></div>'; return; }
+  if (!o) { $('#ekran').innerHTML = powitanie(); return; }
+  $('#btn-osoba').textContent = o.imie;
+  document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
+  $('#ekran').innerHTML = { trening: eTrening, miesiac: eMiesiac, cwiczenia: eCwiczenia, waga: eWaga, badania: eBadania }[tab]();
+  ekranWlaczony();
+}
+const powitanie = () => `<div class="karta"><h2>Dziennik zdrowia</h2>
+  <p>Treningi, waga i wyniki badań w jednym miejscu. Dane zostają w tym telefonie.</p>
+  <form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label>
+  <label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label>
+  <button class="btn gl">Zaczynamy</button></form>
+  <button class="btn" data-a="wczytaj">Mam kopię z innego telefonu</button></div>`;
+
+function eTrening() {
+  const t = edycja ? db.treningi.find(x => x.id === edycja) : trwajacy();
+  if (t) return edytor(t);
+  const lista = moje(), m = lista.filter(x => x.data.startsWith(iso().slice(0, 7))).length, c = osoba().cel;
+  const kopia = (lista.length >= 4 || badania().length) && (!db.kopia || Date.now() - db.kopia > 30 * 864e5);
+  return `<div class="karta"><div class="maly">W tym miesiącu</div>
+    <div class="duza">${m} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
+    <div class="pasek"><div style="width:${Math.min(100, m / c * 100)}%"></div></div>
+    <div class="maly">${lista[0] ? `Ostatni: ${dzienTxt(lista[0].data)}` : 'Pierwszy trening jeszcze przed Tobą.'}</div>
+    <button class="btn gl" data-a="start">Zacznij trening</button>
+    ${lista.length ? '' : '<button class="btn" data-a="start-zestaw">Zacznij z gotową listą na całe ciało</button>'}</div>
+    ${kopia ? `<div class="karta"><h3>Zrób kopię danych</h3><div class="maly">${db.kopia ? 'Ostatnia ma ponad 30 dni.' : 'Nie ma jeszcze żadnej.'} Bez niej zgubiony telefon to zgubiona historia.</div><button class="btn" data-a="kopia">Zapisz kopię</button></div>` : ''}
+    ${lista.length ? `<div class="karta"><h3>Powtórz trening</h3>${lista.slice(0, 5).map(x => `<button class="poz" data-a="powtorz" data-id="${x.id}"><span>${esc(opis(x))}<span class="maly">${dzienTxt(x.data)}</span></span><span class="prawo">↻</span></button>`).join('')}</div>` : ''}`;
+}
+const opis = t => { const p = [...new Set(t.poz.map(p => cw(p.cw).partia))]; return p.join(', ') || 'Trening'; };
+
+function edytor(t) {
+  const stary = !!t.koniec;
+  return `<div class="karta"><div class="wiersz"><h2>${stary ? 'Poprawiasz trening' : 'Trening trwa'}</h2>${stary ? '' : '<button class="link" data-a="porzuc">Porzuć</button>'}</div>
+    <label>Data <input type="date" data-pole="data" value="${t.data}" max="${iso()}"></label></div>
+    ${t.poz.map((p, i) => kartaCw(t, p, i)).join('')}
+    <button class="btn" data-a="wybierz">+ Dodaj ćwiczenie</button>
+    <button class="btn gl" data-a="${stary ? 'zapisz-edycje' : 'zakoncz'}">${stary ? 'Zapisz zmiany' : 'Zakończ trening'}</button>`;
+}
+function kartaCw(t, p, i) {
+  const c = cw(p.cw), ost = historia(p.cw, t.id).find(h => h.data <= t.data), cz = c.typ === 'czas';
+  return `<div class="karta"><div class="wiersz"><h3>${esc(c.nazwa)}</h3><button class="link" data-a="usun-cw" data-i="${i}" aria-label="Usuń ${esc(c.nazwa)}">Usuń</button></div>
+    <div class="maly">${ost ? `Ostatnio (${dzienTxt(ost.data)}): ${serieTxt(ost.serie, c.typ)}` : 'Pierwszy raz w dzienniku'}</div>
+    <div class="seria nagl"><span></span><span class="nr">${cz ? 'minuty' : 'kg'}</span><span class="nr">${cz ? 'km' : 'powtórzenia'}</span><span class="nr">zrobione</span><span></span></div>
+    ${p.serie.map((s, j) => `<div class="seria ${s.ok ? 'zrob' : ''}"><span class="nr">${j + 1}</span>
+      <input inputmode="decimal" maxlength="7" data-s="a" data-i="${i}" data-j="${j}" value="${pl(s.a)}" aria-label="Seria ${j + 1}, ${cz ? 'minuty' : 'kilogramy'}">
+      <input inputmode="${cz ? 'decimal' : 'numeric'}" maxlength="7" data-s="b" data-i="${i}" data-j="${j}" value="${pl(s.b)}" aria-label="Seria ${j + 1}, ${cz ? 'kilometry' : 'powtórzenia'}">
+      <button class="ok" data-a="ok" data-i="${i}" data-j="${j}" aria-pressed="${!!s.ok}" aria-label="Seria ${j + 1} zrobiona">✓</button>
+      <button class="x" data-a="usun-serie" data-i="${i}" data-j="${j}" aria-label="Usuń serię ${j + 1}">✕</button></div>`).join('')}
+    <button class="link" data-a="seria" data-i="${i}">+ ${cz ? 'Kolejny odcinek' : 'Kolejna seria'}</button></div>`;
+}
+
+function eMiesiac() {
+  const [r, m] = miesiac.split('-').map(Number), lista = moje(), wM = lista.filter(t => t.data.startsWith(miesiac)), c = osoba().cel;
+  const pierwszy = (new Date(r, m - 1, 1).getDay() + 6) % 7, ile = new Date(r, m, 0).getDate(), teraz = iso().slice(0, 7);
+  let dni = '<span></span>'.repeat(pierwszy);
+  for (let d = 1; d <= ile; d++) {
+    const s = `${miesiac}-${String(d).padStart(2, '0')}`, byl = wM.some(t => t.data === s), k = `d${s === iso() ? ' dzis' : ''}`;
+    dni += byl ? `<button class="${k} byl" data-a="dzien" data-d="${s}" aria-label="${d}, trening">${d}</button>` : `<span class="${k}">${d}</span>`;
+  }
+  const licz = {}; let serii = 0;
+  wM.forEach(t => { new Set(t.poz.map(p => p.cw)).forEach(id => (licz[id] ??= { t: 0, s: 0 }).t++); t.poz.forEach(p => { licz[p.cw].s += p.serie.length; serii += p.serie.length; }); });
+  const cwicz = Object.entries(licz).sort((a, b) => b[1].t - a[1].t || b[1].s - a[1].s);
+  const slupki = [...Array(6)].map((_, i) => { const d = new Date(r, m - 6 + i, 1), k = iso(d).slice(0, 7); return { n: d.toLocaleDateString('pl-PL', { month: 'short' }), y: lista.filter(t => t.data.startsWith(k)).length }; });
+  return `<div class="karta"><div class="wiersz"><button class="link" data-a="mies" data-k="-1" aria-label="Poprzedni miesiąc">◀</button>
+    <h2>${new Date(r, m - 1, 1).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })}</h2>
+    <button class="link" data-a="mies" data-k="1" aria-label="Następny miesiąc" ${miesiac >= teraz ? 'disabled style="opacity:.3"' : ''}>▶</button></div>
+    <div class="kal">${['pn', 'wt', 'śr', 'cz', 'pt', 'so', 'nd'].map(x => `<span class="dn">${x}</span>`).join('')}${dni}</div></div>
+    <div class="karta"><div class="duza">${wM.length} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
+    <div class="maly">${cwicz.length} ${odm(cwicz.length, 'różne ćwiczenie', 'różne ćwiczenia', 'różnych ćwiczeń')}, ${serii} ${odm(serii, 'seria', 'serie', 'serii')}</div></div>
+    <div class="karta"><h3>Ćwiczenia w tym miesiącu</h3>${cwicz.map(([id, x]) => `<button class="poz" data-a="postep" data-id="${esc(id)}"><span>${esc(cw(id).nazwa)}</span><span class="prawo">${x.t} ${x.t === 1 ? 'raz' : 'razy'}<span class="maly">${x.s} ${odm(x.s, 'seria', 'serie', 'serii')}</span></span></button>`).join('') || '<div class="maly">W tym miesiącu nie ma jeszcze treningów.</div>'}</div>
+    <div class="karta"><h3>Treningi, 6 miesięcy</h3>${wykSlupki(slupki)}</div>`;
+}
+
+function eCwiczenia() {
+  const ile = {}; moje().forEach(t => new Set(t.poz.map(p => p.cw)).forEach(id => ile[id] = (ile[id] || 0) + 1));
+  const robione = Object.keys(ile).sort((a, b) => ile[b] - ile[a]);
+  return `<div class="karta"><h3>Twoje postępy</h3>${robione.map(id => { const m = miara(id), y = m.pkt.map(p => p.y); return `<button class="poz" data-a="postep" data-id="${esc(id)}"><span>${esc(cw(id).nazwa)}<span class="maly">${treningow(ile[id])}</span></span><span class="prawo">${pl(y.at(-1))} ${m.jedn}<span class="maly">rekord ${pl(Math.max(...y))}</span></span></button>`; }).join('') || '<div class="maly">Po pierwszym treningu zobaczysz tu swoje ćwiczenia, ciężary i rekordy.</div>'}</div>
+    <button class="btn" data-a="nowe-cw">+ Dodaj własne ćwiczenie</button>
+    ${db.cwiczenia.some(c => !c.ukryte) ? `<div class="karta" style="margin-top:12px"><h3>Własne ćwiczenia</h3>${db.cwiczenia.filter(c => !c.ukryte).map(c => `<div class="poz"><span>${esc(c.nazwa)}<span class="maly">${esc(c.partia)}</span></span><button class="link" data-a="ukryj-cw" data-id="${esc(c.id)}">Ukryj</button></div>`).join('')}</div>` : ''}`;
+}
+
+function eWaga() {
+  const w = wagi(), o = osoba(), ost = w.at(-1), zm = (a, b) => { const r = Math.round((a - b) * 10) / 10; return `${r > 0 ? '+' : ''}${pl(r).replace('-', '−')} kg`; };
+  const granica = ost && iso(new Date(zIso(ost.data).getTime() - 30 * 864e5)), m30 = ost && w.find(x => x.data >= granica);
+  return `<div class="karta">${ost ? `<div class="maly">${dzienTxt(ost.data)}</div><div class="duza">${pl(ost.kg)} <small>kg</small></div>
+      <div class="maly">${w.length > 1 ? `${zm(ost.kg, w[0].kg)} od początku${m30 !== ost && m30 !== w[0] ? `, ${zm(ost.kg, m30.kg)} w 30 dni` : ''}` : 'Pierwszy pomiar zapisany.'}${o.celWaga ? `. Cel: ${pl(o.celWaga)} kg` : ''}</div>` : '<h3>Pierwszy pomiar</h3><div class="maly">Najlepiej porównywać pomiary z tej samej pory dnia, na przykład rano.</div>'}
+    <form data-f="waga"><div class="para"><label>Waga (kg) <input name="kg" inputmode="decimal" required autocomplete="off"></label><label>Data <input type="date" name="data" value="${iso()}" max="${iso()}" required></label></div><button class="btn gl">Zapisz wagę</button></form></div>
+    ${w.length > 1 ? `<div class="karta"><h3>Waga w czasie (kg)</h3>${wykLinia(w.map(x => ({ data: x.data, y: x.kg })), 'kg', o.celWaga)}</div>` : ''}
+    ${w.length ? `<div class="karta"><h3>Pomiary</h3>${[...w].reverse().map(x => `<div class="poz"><span>${dzienTxt(x.data)}</span><span class="prawo"><b>${pl(x.kg)} kg</b> <button class="link" data-a="usun-wage" data-id="${esc(x.id)}" aria-label="Usuń pomiar z ${dzienTxt(x.data)}">Usuń</button></span></div>`).join('')}</div>` : ''}`;
+}
+
+// ---------- badania ----------
+// Podpowiadamy tylko nazwy. Jednostki i normy są z wydruku, bo każde laboratorium ma własne.
+const NAZWY_BADAN = ['Hemoglobina', 'Erytrocyty', 'Leukocyty', 'Płytki krwi', 'Hematokryt', 'Glukoza', 'Hemoglobina glikowana (HbA1c)', 'Insulina', 'Cholesterol całkowity', 'Cholesterol LDL', 'Cholesterol HDL', 'Trójglicerydy', 'TSH', 'FT3', 'FT4', 'ALT', 'AST', 'GGTP', 'Bilirubina całkowita', 'Kreatynina', 'eGFR', 'Mocznik', 'Kwas moczowy', 'CRP', 'OB', 'Żelazo', 'Ferrytyna', 'Witamina D (25-OH)', 'Witamina B12', 'Kwas foliowy', 'Magnez', 'Potas', 'Sód', 'Wapń', 'PSA', 'Testosteron', 'Ciśnienie skurczowe', 'Ciśnienie rozkurczowe', 'Tętno spoczynkowe'];
+const badania = () => (db.badania || []).filter(b => b.osoba === db.aktywna).sort((a, b) => b.data.localeCompare(a.data) || (b.zm || 0) - (a.zm || 0));
+const badanieHist = n => badania().filter(b => goly(b.nazwa) === goly(n));
+const wynikLiczba = t => { const s = String(t ?? '').trim().replace(/\s/g, '').replace(/^−/, '-').replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null; };
+const wynikTxt = b => `${typeof b.wynik === 'number' ? pl(b.wynik) : esc(b.wynik)}${b.jedn ? ' ' + esc(b.jedn) : ''}`;
+const normaTxt = b => b.od != null && b.do != null ? `${pl(b.od)} do ${pl(b.do)}` : b.od != null ? `od ${pl(b.od)}` : b.do != null ? `do ${pl(b.do)}` : '';
+function stan(b) {
+  if (typeof b.wynik !== 'number' || (b.od == null && b.do == null)) return '';
+  const s = b.od != null && b.wynik < b.od ? '↓ poniżej normy' : b.do != null && b.wynik > b.do ? '↑ powyżej normy' : '';
+  return `<span class="stan ${s ? 'poza' : ''}">${s || 'w normie'}</span>`;
+}
+function eBadania() {
+  const w = badania(), naj = [...new Map([...w].reverse().map(b => [goly(b.nazwa), b])).values()].sort((a, b) => a.nazwa.localeCompare(b.nazwa, 'pl'));
+  const dni = [...new Set(w.map(b => b.data))];
+  return `<button class="btn gl" data-a="nowy-wynik" style="margin:0 0 12px">+ Dodaj wynik</button>
+    <div class="karta"><h3>Ostatnie wyniki</h3>${naj.map(b => `<button class="poz" data-a="badanie" data-n="${esc(b.nazwa)}"><span>${esc(b.nazwa)}<span class="maly">${dzienTxt(b.data)}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}</span></button>`).join('') || '<div class="maly">Przepisz wynik z wydruku razem z normą laboratorium. Przy kolejnym badaniu zobaczysz, jak się zmienia.</div>'}</div>
+    ${dni.length ? `<div class="karta"><h3>Badania według dat</h3>${dni.map(d => { const n = w.filter(b => b.data === d).length; return `<button class="poz" data-a="badania-dnia" data-d="${d}"><span>${dzienTxt(d)}</span><span class="prawo">${n} ${odm(n, 'wynik', 'wyniki', 'wyników')}</span></button>`; }).join('')}</div>` : ''}
+    <p class="maly">„W normie” znaczy tylko tyle, że wynik mieści się w zakresie przepisanym z wydruku. Wyniki omów z lekarzem.</p>`;
+}
+const wierszWyniku = (b, tytul) => `<div class="poz"><span>${tytul}<span class="maly">${normaTxt(b) ? `norma z wydruku: ${normaTxt(b)}` : 'bez normy'}${b.uwagi ? `<br>${esc(b.uwagi)}` : ''}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}<button class="link" data-a="popraw-wynik" data-id="${esc(b.id)}">Popraw</button></span></div>`;
+function formWynik(b, data) {
+  arkusz(b ? 'Popraw wynik' : 'Dodaj wynik', `<form data-f="wynik" data-id="${b ? esc(b.id) : ''}"><label>Data badania <input type="date" name="data" value="${b?.data || data || iso()}" max="${iso()}" required></label>
+    <label>Badanie <input name="nazwa" id="b-nazwa" list="b-lista" maxlength="60" required autocomplete="off" value="${esc(b?.nazwa)}" placeholder="np. TSH"></label><datalist id="b-lista">${[...new Set([...badania().map(x => x.nazwa), ...NAZWY_BADAN])].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div class="para"><label>Wynik <input name="wynik" maxlength="40" required autocomplete="off" value="${b ? esc(typeof b.wynik === 'number' ? pl(b.wynik) : b.wynik) : ''}"></label><label>Jednostka <input name="jedn" maxlength="20" autocomplete="off" autocapitalize="off" value="${esc(b?.jedn)}" placeholder="z wydruku"></label></div>
+    <div class="para"><label>Norma od <input name="od" maxlength="12" autocomplete="off" value="${pl(b?.od)}" placeholder="z wydruku"></label><label>Norma do <input name="do" maxlength="12" autocomplete="off" value="${pl(b?.do)}" placeholder="z wydruku"></label></div>
+    <label>Uwagi <input name="uwagi" maxlength="200" autocomplete="off" value="${esc(b?.uwagi)}" placeholder="np. na czczo"></label>
+    ${b ? `<button class="btn gl">Zapisz zmiany</button><button type="button" class="btn zle" data-a="usun-wynik" data-id="${esc(b.id)}">Usuń wynik</button>` : '<button class="btn gl" name="dalej" value="1">Zapisz i dodaj kolejny</button><button class="btn" name="dalej" value="">Zapisz i zamknij</button>'}</form>`);
+}
+
+// ---------- wykresy ----------
+function wykSlupki(d) {
+  const W = 340, H = 150, dol = 122, max = Math.max(1, ...d.map(x => x.y)), kr = W / d.length;
+  return `<div class="wykres"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${d.map(x => `${x.n}: ${x.y}`).join(', ')}"><line x1="0" x2="${W}" y1="${dol}" y2="${dol}" stroke="#b9bcc0"/>${d.map((x, i) => {
+    const h = x.y / max * 96, cx = kr * i + kr / 2, r = Math.min(4, h);
+    return `${h ? `<path d="M${cx - 12},${dol}v${-(h - r)}q0,${-r} ${r},${-r}h${24 - 2 * r}q${r},0 ${r},${r}v${h - r}z" fill="#c2410c"/>` : ''}<text class="w" x="${cx}" y="${dol - h - 6}" text-anchor="middle">${x.y}</text><text x="${cx}" y="${dol + 18}" text-anchor="middle">${x.n}</text>`; }).join('')}</svg></div>`;
+}
+function wykLinia(pkt, jedn, celY, pas) {
+  const W = 340, H = 180, L = 36, R = 12, G = 34, D = 26;
+  const ys = pkt.map(p => p.y).concat(celY || []); let lo = Math.min(...ys), hi = Math.max(...ys);
+  const krok = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 50000, 100000].find(k => (hi - lo) / k <= 3) || hi - lo;
+  lo = Math.floor(lo / krok) * krok; hi = Math.ceil(hi / krok) * krok; if (hi === lo) { const o = lo ? 10 ** Math.floor(Math.log10(Math.abs(lo))) : 1; hi = lo + o; }
+  const t = pkt.map(p => zIso(p.data).getTime()), t0 = t[0], t1 = t.at(-1);
+  const X = v => t1 === t0 ? (L + W - R) / 2 : L + (v - t0) / (t1 - t0) * (W - L - R), Y = v => H - D - (v - lo) / (hi - lo) * (H - G - D);
+  const co = Math.max(krok, (hi - lo) / 4), pa = pas && Math.max(lo, pas[0] ?? lo), pb = pas && Math.min(hi, pas[1] ?? hi);
+  let siatka = pas && pb > pa ? `<rect x="${L}" y="${Y(pb)}" width="${W - L - R}" height="${Y(pa) - Y(pb)}" fill="#e6f4ea"/><text class="pasn" x="${W - R - 4}" y="${Y(pa) - 5}" text-anchor="end">norma</text>` : ''; for (let v = lo; v <= hi + co * 1e-6; v += co) siatka += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e6e7e4"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${pl(v)}</text>`;
+  const p = pkt.map((q, i) => ({ x: X(t[i]), y: Y(q.y), t: `${dzienTxt(q.data)}: ${pl(q.y)} ${jedn}` }));
+  return `<div class="wykres" data-pkt="${esc(JSON.stringify(p))}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Od ${pl(pkt[0].y)} do ${pl(pkt.at(-1).y)} ${jedn}">${siatka}
+    ${celY ? `<line x1="${L}" x2="${W - R}" y1="${Y(celY)}" y2="${Y(celY)}" stroke="#5f6570" stroke-dasharray="4 4"/><text x="${W - R}" y="${Y(celY) - 5}" text-anchor="end">cel</text>` : ''}
+    <polyline points="${p.map(q => `${q.x},${q.y}`).join(' ')}" fill="none" stroke="#c2410c" stroke-width="2" stroke-linejoin="round"/>
+    ${(p.length <= 15 ? p : p.slice(-1)).map(q => `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#c2410c" stroke="#fff" stroke-width="2"/>`).join('')}
+    <text x="${L}" y="${H - 6}">${dzienTxt(pkt[0].data)}</text>${t1 > t0 ? `<text x="${W - R}" y="${H - 6}" text-anchor="end">${dzienTxt(pkt.at(-1).data)}</text>` : ''}</svg><div class="dymek" hidden></div></div>`;
+}
+const naWykresie = e => {
+  const w = e.target.closest?.('.wykres[data-pkt]'); if (!w) return;
+  const r = w.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 340, p = JSON.parse(w.dataset.pkt).reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+  const d = w.querySelector('.dymek'); d.textContent = p.t; d.hidden = false; const pol = d.offsetWidth / 2;
+  d.style.left = Math.max(pol, Math.min(r.width - pol, p.x / 340 * r.width)) + 'px';
+};
+document.addEventListener('pointermove', naWykresie); document.addEventListener('pointerdown', naWykresie);
+
+// ---------- przerwa między seriami ----------
+let przKoniec = 0, przT, audio;
+function przerwaStart(s) {
+  if (!s) return;
+  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  przKoniec = Date.now() + s * 1000; $('#przerwa').classList.remove('koniec'); $('#przerwa').hidden = false; clearInterval(przT); przT = setInterval(przTik, 250); przTik();
+}
+function przTik() {
+  const s = Math.ceil((przKoniec - Date.now()) / 1000);
+  if (s > 0) { $('#przerwa-czas').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; return; }
+  clearInterval(przT); $('#przerwa-czas').textContent = 'Następna seria'; $('#przerwa').classList.add('koniec');
+  navigator.vibrate?.([200, 100, 200]);
+  try { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 880; g.gain.value = 0.2; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.4); } catch (e) {}
+  przT = setTimeout(przerwaStop, 8000);
+}
+function przerwaStop() { clearInterval(przT); clearTimeout(przT); $('#przerwa').hidden = true; }
+let blokada = null, blokadaTrwa = false;
+async function ekranWlaczony() { // telefon nie gaśnie w trakcie treningu
+  const chce = !!trwajacy();
+  if (!chce && blokada) { blokada.release().catch(() => {}); blokada = null; }
+  if (!chce || blokada || blokadaTrwa || !navigator.wakeLock || document.hidden) return;
+  blokadaTrwa = true;
+  try { blokada = await navigator.wakeLock.request('screen'); blokada.addEventListener('release', () => blokada = null); } catch (e) {}
+  blokadaTrwa = false;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ekranWlaczony(); });
+
+// ---------- akcje ----------
+const biezacy = () => edycja ? db.treningi.find(x => x.id === edycja) : trwajacy();
+function nowaPoz(id, t) { const h = historia(id, t.id)[0], cz = cw(id).typ === 'czas'; return { cw: id, serie: h ? h.serie.map(s => ({ a: s.a, b: s.b, ok: false })) : [...Array(cz ? 1 : 3)].map(() => ({ a: null, b: null, ok: false })) }; }
+function start(ids) {
+  if (trwajacy()) return;
+  const t = { id: nid(), osoba: db.aktywna, data: iso(), start: Date.now(), koniec: null, zm: Date.now(), poz: [] };
+  t.poz = ids.map(id => nowaPoz(id, t)); db.treningi.push(t); zapisz(); rysuj(); scrollTo(0, 0);
+  navigator.storage?.persist?.().catch(() => {});
+  if (!ids.length) wybor();
+}
+function posprzataj(t) { t.poz = t.poz.map(p => ({ ...p, serie: p.serie.filter(s => s.ok) })).filter(p => p.serie.length); t.zm = Date.now(); }
+function wybor() { szukaj = ''; arkusz('Wybierz ćwiczenie', `<input id="szukaj" placeholder="Szukaj, np. suwnica" aria-label="Szukaj ćwiczenia" autocomplete="off"><div id="wybor-lista"></div><button class="btn" data-a="nowe-cw">+ Dodaj własne ćwiczenie</button>`); listaWyboru(); }
+const goly = s => s.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function listaWyboru() {
+  const t = biezacy(), sa = new Set(t?.poz.map(p => p.cw)), l = wszystkieCw().filter(c => !c.ukryte && !sa.has(c.id) && goly(c.nazwa + ' ' + c.partia).includes(goly(szukaj)));
+  $('#wybor-lista').innerHTML = PARTIE.map(p => { const x = l.filter(c => c.partia === p); return x.length ? `<div class="partia">${p}</div>${x.map(c => `<button class="poz" data-a="dodaj-cw" data-id="${esc(c.id)}"><span>${esc(c.nazwa)}</span><span class="prawo">+</span></button>`).join('')}` : ''; }).join('') || '<p class="maly">Nie ma takiego ćwiczenia. Możesz dodać własne.</p>';
+}
+function pokazTrening(t) {
+  return `<div class="karta"><b>${dzienTxt(t.data)}</b>${t.poz.map(p => `<div class="poz"><span>${esc(cw(p.cw).nazwa)}<span class="maly">${serieTxt(p.serie, cw(p.cw).typ)}</span></span></div>`).join('')}
+    <div class="para"><button class="btn" data-a="edytuj" data-id="${t.id}">Popraw</button><button class="btn zle" data-a="usun-trening" data-id="${t.id}">Usuń</button></div></div>`;
+}
+function ustawienia() {
+  const o = osoba();
+  arkusz('Ustawienia', `<form data-f="ustawienia"><label>Imię <input name="imie" value="${esc(o.imie)}" maxlength="20" required></label>
+    <div class="para"><label>Treningi w miesiącu <input name="cel" inputmode="numeric" value="${o.cel}" required></label><label>Docelowa waga (kg) <input name="celWaga" inputmode="decimal" value="${pl(o.celWaga)}" placeholder="bez celu"></label></div>
+    <label>Przerwa między seriami <select name="przerwa">${[[0, 'bez odliczania'], [60, '1 minuta'], [90, '1,5 minuty'], [120, '2 minuty'], [180, '3 minuty']].map(([v, n]) => `<option value="${v}" ${db.przerwa === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <button class="btn gl">Zapisz ustawienia</button></form>
+    <h3 style="margin-top:24px">Kopia danych</h3><div class="maly">Dane są tylko w tym telefonie. ${db.kopia ? `Ostatnia kopia: ${dzienTxt(iso(new Date(db.kopia)))}.` : 'Nie ma jeszcze kopii.'} Plik z drugiego telefonu dołącza się do Twoich danych.</div>
+    <button class="btn" data-a="kopia">Zapisz kopię</button><button class="btn" data-a="wczytaj">Wczytaj kopię</button>`);
+}
+async function kopia() {
+  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ })], nazwa, { type: 'application/json' });
+  try {
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [plik] })) await navigator.share({ files: [plik] });
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(plik); a.download = nazwa; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+  } catch (e) { toast(e.name === 'AbortError' ? 'Kopia niezapisana' : 'Nie udało się zapisać kopii'); return; }
+  db.kopia = Date.now(); zapisz(); rysuj(); toast('Kopia gotowa');
+}
+const tekst = (x, n) => typeof x === 'string' && x.length > 0 && x.length <= n, dataOk = x => /^\d{4}-\d\d-\d\d$/.test(x), idOk = x => /^[a-z0-9-]{1,40}$/.test(x), licz0 = x => x == null || (typeof x === 'number' && x >= 0 && x < 10000);
+const DOBRE = {
+  osoby: x => tekst(x.imie, 20) && x.cel >= 1 && x.cel <= 31 && licz0(x.celWaga),
+  cwiczenia: x => tekst(x.nazwa, 60) && PARTIE.includes(x.partia) && ['sila', 'czas'].includes(x.typ),
+  treningi: x => idOk(x.osoba) && dataOk(x.data) && typeof x.start === 'number' && Array.isArray(x.poz) && x.poz.every(p => idOk(p.cw) && Array.isArray(p.serie) && p.serie.every(s => licz0(s.a) && licz0(s.b))),
+  wagi: x => idOk(x.osoba) && dataOk(x.data) && typeof x.kg === 'number' && x.kg >= 30 && x.kg <= 300,
+  badania: x => idOk(x.osoba) && dataOk(x.data) && tekst(x.nazwa, 60) && (Number.isFinite(x.wynik) || tekst(x.wynik, 40)) && ['od', 'do'].every(k => x[k] == null || Number.isFinite(x[k])) && ['jedn', 'uwagi'].every(k => x[k] == null || (typeof x[k] === 'string' && x[k].length <= 200)),
+};
+function polacz(n) {
+  if (n && n.badania === undefined) n.badania = [];
+  if (!n || n.app !== KLUCZ || Object.keys(DOBRE).some(k => !Array.isArray(n[k]) || !n[k].every(x => x && idOk(x.id) && DOBRE[k](x)))) throw new Error('zly plik');
+  const us = new Set([...db.usuniete, ...(Array.isArray(n.usuniete) ? n.usuniete.filter(idOk) : [])]);
+  for (const k of Object.keys(DOBRE)) {
+    const m = new Map(db[k].map(x => [x.id, x]));
+    n[k].forEach(x => { const s = m.get(x.id); if (!s || (x.zm || 0) > (s.zm || 0)) m.set(x.id, x); });
+    db[k] = [...m.values()].filter(x => !us.has(x.id));
+  }
+  db.usuniete = [...us];
+  // jeden trwający trening na osobę i jeden pomiar wagi na dzień
+  const w = new Map(); db.wagi.sort((a, b) => (a.zm || 0) - (b.zm || 0)).forEach(x => w.set(x.osoba + x.data, x)); db.wagi = [...w.values()];
+  const trw = new Set(); db.treningi = db.treningi.filter(t => t.koniec || (!trw.has(t.osoba) && trw.add(t.osoba)));
+  if (!osoba()) db.aktywna = db.osoby[0]?.id || null;
+}
+const celOk = v => { const n = Math.round(liczba(v) || 0); return n >= 1 && n <= 31 ? n : null; };
+
+const AKCJE = {
+  zamknij, wybierz: wybor, ustawienia, kopia, 'przerwa-stop': przerwaStop,
+  'przerwa-plus': () => przerwaStart(Math.max(0, Math.ceil((przKoniec - Date.now()) / 1000)) + 30),
+  start: () => start([]), 'start-zestaw': () => start(NA_START),
+  powtorz: d => { const t = db.treningi.find(x => x.id === d.id); start([...new Set(t.poz.map(p => p.cw))]); },
+  porzuc: () => { if (confirm('Porzucić ten trening? Wpisane serie znikną.')) { usun('treningi', trwajacy().id); przerwaStop(); zapisz(); rysuj(); } },
+  zakoncz: () => {
+    const t = trwajacy(), zrob = t.poz.flatMap(p => p.serie).filter(s => s.ok).length, wpis = t.poz.flatMap(p => p.serie).filter(s => !s.ok).length;
+    if (!zrob) return toast('Najpierw odhacz ✓ przynajmniej jedną serię');
+    if (wpis && !confirm(`Nieodhaczone serie: ${wpis}. Zakończyć bez nich?`)) return;
+    posprzataj(t); t.koniec = Date.now(); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); toast('Trening zapisany');
+  },
+  'zapisz-edycje': () => { const t = biezacy(); if (!t.poz.some(p => p.serie.some(s => s.ok))) return toast('Zostaw przynajmniej jedną odhaczoną serię'); posprzataj(t); edycja = null; zapisz(); tab = 'miesiac'; rysuj(); scrollTo(0, 0); toast('Zmiany zapisane'); },
+  'dodaj-cw': d => { const t = biezacy(); t.poz.push(nowaPoz(d.id, t)); zapisz(); zamknij(); rysuj(); [...document.querySelectorAll('.seria.nagl')].at(-1).closest('.karta').scrollIntoView({ block: 'center' }); },
+  'usun-cw': d => { const t = biezacy(), p = t.poz[d.i]; if (p.serie.some(s => s.ok) && !confirm(`Usunąć „${cw(p.cw).nazwa}” z treningu?`)) return; t.poz.splice(d.i, 1); zapisz(); rysuj(); },
+  seria: d => { const p = biezacy().poz[d.i], o = p.serie.at(-1); p.serie.push({ a: o?.a ?? null, b: o?.b ?? null, ok: false }); zapisz(); rysuj(); },
+  'usun-serie': d => { biezacy().poz[d.i].serie.splice(d.j, 1); zapisz(); rysuj(); },
+  ok: d => {
+    const t = biezacy(), p = t.poz[d.i], s = p.serie[d.j], cz = cw(p.cw).typ === 'czas';
+    if (s.ok) s.ok = false;
+    else {
+      if (!(cz ? s.a : s.b)) return toast(cz ? 'Wpisz minuty' : 'Wpisz liczbę powtórzeń');
+      const byly = historia(p.cw, t.id).flatMap(h => h.serie).concat(p.serie.filter(x => x.ok)).map(x => x.a || 0);
+      s.ok = true;
+      const n = p.serie[+d.j + 1]; if (n && n.a == null && n.b == null) { n.a = s.a; n.b = s.b; }
+      if (!cz && s.a && byly.length && Math.max(...byly) > 0 && s.a > Math.max(...byly)) toast(`Nowy rekord: ${pl(s.a)} kg`);
+      if (!edycja && !cz) przerwaStart(db.przerwa);
+    }
+    zapisz(); rysuj();
+  },
+  mies: d => { const [r, m] = miesiac.split('-').map(Number); miesiac = iso(new Date(r, m - 1 + +d.k, 1)).slice(0, 7); rysuj(); },
+  dzien: d => arkusz('Trening', moje().filter(t => t.data === d.d).map(pokazTrening).join('')),
+  edytuj: d => { edycja = d.id; tab = 'trening'; zamknij(); przerwaStop(); rysuj(); scrollTo(0, 0); },
+  'usun-trening': d => { if (confirm('Usunąć ten trening na stałe?')) { usun('treningi', d.id); zapisz(); zamknij(); rysuj(); } },
+  postep: d => {
+    const c = cw(d.id), m = miara(d.id), h = historia(d.id); if (!h.length) return;
+    arkusz(c.nazwa, `<div class="maly">Rekord</div><div class="duza">${pl(Math.max(...m.pkt.map(p => p.y)))} <small>${m.jedn}</small></div>
+      ${m.pkt.length > 1 ? `<h3 style="margin-top:16px">${m.nazwa} (${m.jedn})</h3>${wykLinia(m.pkt, m.jedn)}` : ''}<h3 style="margin-top:16px">Historia</h3>${h.map(x => `<div class="poz"><span>${dzienTxt(x.data)}<span class="maly">${serieTxt(x.serie, c.typ)}</span></span></div>`).join('')}`);
+  },
+  'nowe-cw': () => { cel = !$('#arkusz').hidden; arkusz('Własne ćwiczenie', `<form data-f="cwiczenie"><label>Nazwa <input name="nazwa" maxlength="60" required autocomplete="off" value="${cel ? esc(szukaj) : ''}"></label><label>Partia <select name="partia">${PARTIE.map(p => `<option>${p}</option>`).join('')}</select></label><label>Co zapisujesz <select name="typ"><option value="sila">Ciężar i powtórzenia</option><option value="czas">Czas i dystans</option></select></label><button class="btn gl">Dodaj ćwiczenie</button></form>`); },
+  'ukryj-cw': d => { const c = db.cwiczenia.find(x => x.id === d.id); c.ukryte = true; c.zm = Date.now(); zapisz(); rysuj(); toast('Ukryte. Historia zostaje.'); },
+  'usun-wage': d => { if (confirm('Usunąć ten pomiar?')) { usun('wagi', d.id); zapisz(); rysuj(); } },
+  osoby: () => arkusz('Kto ćwiczy?', `${db.osoby.map(o => `<button class="poz" data-a="przelacz" data-id="${esc(o.id)}"><span>${esc(o.imie)}</span><span class="prawo">${o.id === db.aktywna ? '✓' : ''}</span></button>`).join('')}
+    <h3 style="margin-top:20px">Dodaj osobę</h3><form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label><label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label><button class="btn gl">Dodaj</button></form>`),
+  przelacz: d => { db.aktywna = d.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
+  wczytaj: () => $('#plik').click(),
+  'nowy-wynik': d => { formWynik(null, d.d); },
+  'popraw-wynik': d => formWynik(db.badania.find(b => b.id === d.id)),
+  'usun-wynik': d => { if (confirm('Usunąć ten wynik na stałe?')) { usun('badania', d.id); zapisz(); zamknij(); rysuj(); } },
+  'badania-dnia': d => arkusz(`Badania, ${dzienTxt(d.d)}`, badania().filter(b => b.data === d.d).map(b => wierszWyniku(b, esc(b.nazwa))).join('') + `<button class="btn" data-a="nowy-wynik" data-d="${d.d}">+ Dodaj wynik z tego dnia</button>`),
+  badanie: d => {
+    const h = badanieHist(d.n), o = h[0]; if (!o) return; // wykres tylko z wyników w tej samej jednostce
+    const l = h.filter(b => typeof b.wynik === 'number' && (b.jedn || '') === (o.jedn || '')).reverse();
+    arkusz(o.nazwa, `${l.length > 1 ? wykLinia(l.map(b => ({ data: b.data, y: b.wynik })), o.jedn || '', null, o.od != null || o.do != null ? [o.od, o.do] : null) + '' + (o.od != null || o.do != null ? '<div class="maly">Zielone pole to norma z ostatniego wydruku.</div>' : '') : ''}${h.map(b => wierszWyniku(b, dzienTxt(b.data))).join('')}`);
+  },
+};
+const FORMY = {
+  osoba: f => { const cel = celOk(f.cel); if (!f.imie.trim()) return toast('Wpisz imię'); if (!cel) return toast('Cel: od 1 do 31 treningów'); const o = { id: nid(), imie: f.imie.trim(), cel, celWaga: null, zm: Date.now() }; db.osoby.push(o); db.aktywna = o.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
+  waga: f => {
+    const kg = liczba(f.kg); if (!kg || kg < 30 || kg > 300) return toast('Wpisz wagę od 30 do 300 kg'); if (f.data > iso()) return toast('Ta data jest w przyszłości');
+    const s = db.wagi.find(w => w.osoba === db.aktywna && w.data === f.data);
+    if (s) { s.kg = kg; s.zm = Date.now(); } else db.wagi.push({ id: nid(), osoba: db.aktywna, data: f.data, kg, zm: Date.now() });
+    zapisz(); rysuj(); toast(s ? 'Pomiar z tego dnia poprawiony' : 'Waga zapisana');
+  },
+  ustawienia: f => {
+    const cel = celOk(f.cel), cw = liczba(f.celWaga); if (!f.imie.trim()) return toast('Wpisz imię'); if (!cel) return toast('Cel: od 1 do 31 treningów'); if (f.celWaga.trim() && !(cw >= 30 && cw <= 300)) return toast('Docelowa waga: od 30 do 300 kg');
+    Object.assign(osoba(), { imie: f.imie.trim(), cel, celWaga: cw, zm: Date.now() }); db.przerwa = +f.przerwa; zapisz(); zamknij(); rysuj(); toast('Ustawienia zapisane');
+  },
+  wynik: (f, form) => {
+    const nazwa = f.nazwa.trim(), n = wynikLiczba(f.wynik), od = wynikLiczba(f.od), gora = wynikLiczba(f.do);
+    if (!nazwa) return toast('Wpisz nazwę badania'); if (!f.wynik.trim()) return toast('Wpisz wynik'); if (f.data > iso()) return toast('Ta data jest w przyszłości');
+    if ((f.od.trim() && od == null) || (f.do.trim() && gora == null)) return toast('Norma musi być liczbą'); if (od != null && gora != null && od > gora) return toast('Norma „od” jest większa niż „do”');
+    const id = form.dataset.id, w = { id: id || nid(), osoba: db.aktywna, data: f.data, nazwa, wynik: n ?? f.wynik.trim(), jedn: f.jedn.trim(), od, do: gora, uwagi: f.uwagi.trim(), zm: Date.now() };
+    if (id) db.badania[db.badania.findIndex(b => b.id === id)] = w; else db.badania.push(w);
+    zapisz(); rysuj(); toast(`Zapisane: ${nazwa}`);
+    if (f.dalej) { formWynik(null, f.data); $('#b-nazwa').focus(); } else zamknij();
+  },
+  cwiczenie: f => {
+    const nazwa = f.nazwa.trim(); if (!nazwa) return toast('Wpisz nazwę'); if (wszystkieCw().some(c => !c.ukryte && goly(c.nazwa) === goly(nazwa))) return toast('Takie ćwiczenie już jest na liście');
+    const c = { id: nid(), nazwa, partia: f.partia, typ: f.typ, zm: Date.now() }; db.cwiczenia.push(c); zapisz();
+    if (cel && biezacy()) AKCJE['dodaj-cw']({ id: c.id }); else { zamknij(); rysuj(); }
+  },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a],[data-tab]'); if (!b) return;
+  if (b.dataset.tab) { if (edycja) { posprzataj(biezacy()); if (!biezacy().poz.length) return toast('Zostaw przynajmniej jedną odhaczoną serię'); edycja = null; zapisz(); } tab = b.dataset.tab; rysuj(); scrollTo(0, 0); return; }
+  AKCJE[b.dataset.a]?.(b.dataset);
+});
+document.addEventListener('submit', e => { e.preventDefault(); FORMY[e.target.dataset.f]?.(Object.fromEntries(new FormData(e.target, e.submitter)), e.target); });
+document.addEventListener('input', e => {
+  const x = e.target, d = x.dataset;
+  if (x.id === 'szukaj') { szukaj = x.value; listaWyboru(); }
+  if (d.s) { biezacy().poz[d.i].serie[d.j][d.s] = liczba(x.value); zapisz(); } // zapis przy każdym znaku, nic nie ginie
+});
+document.addEventListener('change', e => {
+  const x = e.target, d = x.dataset;
+  if (x.id === 'b-nazwa' && !x.form.dataset.id) { // jednostka i norma jak ostatnio, do sprawdzenia z wydrukiem
+    const o = badanieHist(x.value.trim())[0], p = x.form.elements;
+    if (o && !p.jedn.value && !p.od.value && !p.do.value) { p.jedn.value = o.jedn || ''; p.od.value = pl(o.od); p.do.value = pl(o.do); toast('Jednostka i norma jak ostatnio, sprawdź z wydrukiem'); }
+  }
+  if (d.s) x.value = pl(biezacy().poz[d.i].serie[d.j][d.s]);
+  if (d.pole === 'data') { if (x.value && x.value <= iso()) { biezacy().data = x.value; zapisz(); rysuj(); } else x.value = biezacy().data; }
+  if (x.id === 'plik' && x.files[0]) x.files[0].text().then(t => { polacz(JSON.parse(t)); edycja = null; zapisz(); zamknij(); rysuj(); toast('Kopia wczytana'); }).catch(() => toast('To nie jest plik kopii z tej aplikacji')).finally(() => x.value = '');
+});
+document.addEventListener('focusin', e => { if (e.target.dataset.s) e.target.select(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#arkusz').hidden) zamknij(); });
+
+document.querySelectorAll('[data-wersja]').forEach(e => e.textContent = WERSJA);
+rysuj();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  const mial = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (mial && !['INPUT', 'SELECT'].includes(document.activeElement.tagName) && $('#przerwa').hidden) location.reload(); });
+}

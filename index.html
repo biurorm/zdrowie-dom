@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1f24">
+  <title>Zdrowie</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<header>
+  <div class="tytul">Zdrowie</div>
+  <div class="h-prawa">
+    <button class="osoba" id="btn-osoba" data-a="osoby" hidden></button>
+    <span class="wersja" data-wersja title="Wersja aplikacji"></span>
+    <button class="ikona" data-a="ustawienia" id="btn-ust" aria-label="Ustawienia" hidden>⚙</button>
+  </div>
+</header>
+<main id="ekran"></main>
+<div class="przerwa" id="przerwa" hidden>
+  <span>Przerwa</span><b id="przerwa-czas" role="timer"></b>
+  <button data-a="przerwa-plus">+30 s</button><button data-a="przerwa-stop">Pomiń</button>
+</div>
+<nav id="tabs" hidden>
+  <button data-tab="trening"><i>🏋️</i>Trening</button>
+  <button data-tab="miesiac"><i>📅</i>Miesiąc</button>
+  <button data-tab="cwiczenia"><i>📈</i>Ćwiczenia</button>
+  <button data-tab="waga"><i>⚖️</i>Waga</button>
+  <button data-tab="badania"><i>🧪</i>Badania</button>
+</nav>
+<div class="tlo" id="tlo" data-a="zamknij" hidden></div>
+<div class="arkusz" id="arkusz" role="dialog" aria-modal="true" hidden>
+  <div class="ark-gora"><h2 id="ark-tytul"></h2><button class="ikona ciemna" data-a="zamknij" aria-label="Zamknij">✕</button></div>
+  <div id="ark-tresc"></div>
+</div>
+<input type="file" id="plik" accept=".json,application/json" hidden>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="app.js?v=1"></script>
+</body>
+</html>

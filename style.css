@@ -1,0 +1,73 @@
+:root{--ciemny:#1c1f24;--akcent:#c2410c;--akcent-tlo:#fdeee6;--tlo:#f4f4f2;--karta:#fff;--tekst:#1c1f24;--szary:#5f6570;--linia:#dfe0dd;--ok:#15803d;--ok-tlo:#e6f4ea}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--tlo);color:var(--tekst);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--akcent);outline-offset:2px}
+header{position:sticky;top:0;z-index:5;background:var(--ciemny);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+.tytul{font-size:20px;font-weight:700}
+.h-prawa{display:flex;align-items:center;gap:8px;min-width:0}
+.osoba{background:#fff;color:var(--ciemny);border:0;border-radius:18px;padding:0 14px;height:36px;font-weight:600;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wersja{font-size:12px;border:1px solid #777d88;border-radius:8px;padding:2px 6px}
+.ikona{width:40px;height:40px;border:0;background:none;color:#fff;font-size:20px}
+.ikona.ciemna{color:var(--szary)}
+main{max-width:640px;margin:0 auto;padding:16px 16px calc(170px + env(safe-area-inset-bottom))}
+nav{position:fixed;z-index:5;bottom:0;left:0;right:0;background:var(--karta);border-top:1px solid var(--linia);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;max-width:160px;border:0;background:none;padding:8px 0;font-size:12px;color:var(--szary);border-top:3px solid transparent}
+nav button i{display:block;font-style:normal;font-size:20px}
+nav button.on{color:var(--akcent);font-weight:700;border-top-color:var(--akcent)}
+.karta{background:var(--karta);border:1px solid var(--linia);border-radius:12px;padding:16px;margin-bottom:12px}
+h2{font-size:18px;margin:0}
+h3{font-size:16px;margin:0 0 8px}
+.maly{font-size:14px;color:var(--szary)}
+.wiersz{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.duza{font-size:40px;font-weight:700;line-height:1.1}
+.duza small{font-size:18px;font-weight:500;color:var(--szary)}
+.btn{display:block;width:100%;min-height:48px;border-radius:10px;border:1px solid var(--linia);background:var(--karta);font-weight:600;padding:10px 14px;margin-top:8px}
+.btn.gl{background:var(--akcent);border-color:var(--akcent);color:#fff}
+.btn.zle{color:#b91c1c}
+.link{border:0;background:none;color:var(--akcent);font-weight:600;padding:10px 4px;min-height:44px}
+.pasek{height:8px;border-radius:4px;background:var(--linia);overflow:hidden;margin:10px 0 6px}
+.pasek div{height:100%;background:var(--akcent)}
+.poz{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:none;border-top:1px solid var(--linia);padding:12px 0;min-height:48px}
+.poz:first-child{border-top:0}
+.poz>span{min-width:0;overflow-wrap:anywhere}
+.poz .prawo{flex:none;text-align:right;font-variant-numeric:tabular-nums}
+.poz .maly{display:block}
+.seria{display:grid;grid-template-columns:24px 1fr 1fr 48px 32px;gap:8px;align-items:center;margin-top:8px}
+.seria.nagl{font-size:13px;color:var(--szary);margin-top:4px}
+.seria input{height:48px;width:100%;min-width:0;text-align:center;font-size:20px;font-weight:600;padding:0 4px}
+.seria .nr{color:var(--szary);text-align:center}
+.seria .ok{height:48px;border-radius:10px;border:2px solid #9aa0a8;background:#fff;font-size:20px;color:transparent}
+.seria.zrob .ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.seria.zrob input{background:var(--ok-tlo)}
+.seria .x{border:0;background:none;color:var(--szary);height:48px;padding:0}
+input,select{border:1px solid #b9bcc0;border-radius:8px;background:#fff;height:48px;padding:0 12px;width:100%}
+input::placeholder{color:#767c86;font-weight:400}
+label{display:block;font-size:14px;color:var(--szary);margin-top:12px}
+label input,label select{margin-top:4px;color:var(--tekst);font-size:16px}
+.para{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.para>*{min-width:0}
+.kal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin-top:8px}
+.kal .dn{font-size:12px;color:var(--szary)}
+.kal .d{aspect-ratio:1;border:0;background:none;border-radius:50%;display:grid;place-items:center;padding:0;font-variant-numeric:tabular-nums}
+.kal .d.byl{background:var(--akcent);color:#fff;font-weight:700}
+.kal .d.dzis{box-shadow:inset 0 0 0 2px var(--ciemny)}
+.wykres{position:relative}
+.wykres svg{display:block;width:100%;height:auto;overflow:visible;touch-action:pan-y}
+.wykres text{font-size:12px;fill:var(--szary)}
+.wykres text.w{fill:var(--tekst);font-weight:700}
+.dymek{position:absolute;top:0;transform:translateX(-50%);background:var(--ciemny);color:#fff;border-radius:8px;padding:4px 8px;font-size:13px;white-space:nowrap;pointer-events:none}
+.tlo{position:fixed;inset:0;background:#0008;z-index:9}
+.arkusz{position:fixed;z-index:10;left:0;right:0;bottom:0;max-width:640px;margin:0 auto;max-height:88dvh;overflow:auto;background:var(--karta);border-radius:16px 16px 0 0;padding:12px 16px calc(24px + env(safe-area-inset-bottom))}
+.ark-gora{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.partia{font-size:13px;font-weight:700;color:var(--szary);margin:16px 0 0}
+.przerwa{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));width:calc(100% - 32px);max-width:608px;background:var(--ciemny);color:#fff;border-radius:12px;padding:6px 8px 6px 16px;display:flex;align-items:center;gap:8px}
+.przerwa b{font-size:24px;flex:1;font-variant-numeric:tabular-nums}
+.przerwa button{background:#3a3f48;color:#fff;border:0;border-radius:8px;min-height:44px;padding:0 12px}
+.przerwa.koniec{background:var(--ok)}
+.toast{position:fixed;z-index:20;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top));background:var(--ciemny);color:#fff;border-radius:10px;padding:10px 16px;width:max-content;max-width:90vw;box-shadow:0 4px 16px #0004}
+.stan{font-size:13px;font-weight:600;color:var(--szary);display:block}
+.stan.poza{color:#b91c1c}
+.wykres text.pasn{fill:var(--ok)}
