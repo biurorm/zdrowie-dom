@@ -1,5 +1,5 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v5';
+const WERSJA = 'v6';
 const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
@@ -31,7 +31,7 @@ const odm = (n, a, b, c) => n === 1 ? a : (n % 10 >= 2 && n % 10 <= 4 && !(n % 1
 const treningow = n => `${n} ${odm(n, 'trening', 'treningi', 'treningów')}`;
 
 // ---------- dane ----------
-const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, konto: null, wyslane: {}, od: null, widziane: 0, fotoUsun: [] });
+const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, konto: null, wyslane: {}, od: null, widziane: 0, fotoUsun: [], doPowiadom: [], powOsoba: null });
 let db = PUSTA(), zepsute = false;
 try { const s = localStorage.getItem(KLUCZ); if (s) db = { ...PUSTA(), ...JSON.parse(s) }; }
 catch (e) { zepsute = true; }
@@ -215,6 +215,42 @@ async function syncFoto(k) { // osobno od danych: kłopot ze zdjęciem nie wstrz
   if (db.fotoUsun.length && db.konto === k) { const l = [...db.fotoUsun], { error } = await s.remove(l.map(id => sciezka(id, k))); if (!error && db.konto === k) { db.fotoUsun = db.fotoUsun.filter(x => !l.includes(x)); zapiszTu(); } }
   return blad;
 }
+// ---------- powiadomienia o treningu drugiej osoby ----------
+const pushJest = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!CFG.vapidPublic;
+async function wolaj(cialo) {
+  const { data } = await sb.auth.getSession(); if (!data.session) throw new Error('Zaloguj się ponownie.');
+  const r = await fetch(CFG.supabaseUrl + '/functions/v1/zdrowie-powiadom', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + data.session.access_token }, body: JSON.stringify(cialo) });
+  return { status: r.status, d: await r.json().catch(() => null) };
+}
+async function wyslijPowiadomienia(k) { // po wysłaniu treningu na konto; nieudane próby ponawiamy przez dobę
+  for (const id of [...db.doPowiadom]) {
+    const t = db.treningi.find(x => x.id === id); let gotowe = !t || Date.now() - t.koniec > 864e5;
+    if (!gotowe) { const r = await wolaj({ trening: id }).catch(() => null); gotowe = r?.status === 200 || r?.status === 400; }
+    if (db.konto !== k) return; if (gotowe) { db.doPowiadom = db.doPowiadom.filter(x => x !== id); zapiszTu(); }
+  }
+}
+const bajty = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+async function powWlacz() {
+  if (!pushJest()) return toast('Na iPhonie dodaj aplikację do ekranu głównego i otwórz ją stamtąd');
+  try {
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Powiadomienia są zablokowane. Włącz je w ustawieniach telefonu dla tej aplikacji.');
+    const reg = await navigator.serviceWorker.ready, osoba = db.aktywna;
+    const p = (await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bajty(CFG.vapidPublic) })).toJSON();
+    const { error } = await sb.from('zdrowie_subskrypcje').upsert({ endpoint: p.endpoint, user_id: db.konto, osoba, p256dh: p.keys.p256dh, auth: p.keys.auth }, { onConflict: 'endpoint' });
+    if (error) throw new Error(['PGRST205', '42P01'].includes(error.code) ? 'Powiadomienia nie są jeszcze włączone w Supabase (setup-powiadomienia.sql).' : 'Nie udało się zapisać. Sprawdź internet.');
+    db.powOsoba = osoba; zapiszTu();
+    const r = await wolaj({ test: p.endpoint }).catch(() => null);
+    toast(r?.d?.wyslano ? 'Włączone, zaraz przyjdzie próbne powiadomienie' : r?.status === 404 ? 'Brakuje jeszcze funkcji „zdrowie-powiadom” w Supabase' : 'Włączone, ale próbne powiadomienie nie wyszło');
+  } catch (e) { toast(e.message || 'Nie udało się włączyć powiadomień'); }
+  if ($('#pow')) $('#pow').innerHTML = powHtml();
+}
+async function powWylacz() {
+  db.powOsoba = null; zapiszTu();
+  try { const p = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (p) { await sb.from('zdrowie_subskrypcje').delete().eq('endpoint', p.endpoint); await p.unsubscribe(); } } catch (e) {}
+  if ($('#pow')) $('#pow').innerHTML = powHtml();
+}
+const powHtml = () => db.powOsoba ? `<div class="maly">Włączone. Ten telefon należy do osoby: ${esc(imie(db.powOsoba))}. Przyjdzie powiadomienie, gdy ktoś inny skończy trening.</div><button class="btn" data-a="pow-wylacz">Wyłącz na tym telefonie</button>`
+  : `<div class="maly">Telefon da znać, gdy druga osoba skończy trening. Włączasz jako: ${esc(osoba().imie)}.</div><button class="btn" data-a="pow-wlacz">Włącz powiadomienia</button>`;
 const imie = id => db.osoby.find(o => o.id === id)?.imie || '';
 const kiedyTxt = d => d === iso() ? 'dziś' : d === iso(new Date(Date.now() - 864e5)) ? 'wczoraj' : dzienTxt(d);
 const skrot = t => { const n = t.poz.reduce((a, p) => a + p.serie.length, 0); return `${opis(t)}, ${n} ${odm(n, 'seria', 'serie', 'serii')}`; };
@@ -415,11 +451,12 @@ function ustawienia() {
     <label>Przerwa między seriami <select name="przerwa">${[[0, 'bez odliczania'], [60, '1 minuta'], [90, '1,5 minuty'], [120, '2 minuty'], [180, '3 minuty']].map(([v, n]) => `<option value="${v}" ${db.przerwa === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <button class="btn gl">Zapisz ustawienia</button></form>
     <h3 style="margin-top:24px">Konto</h3><div class="maly">${stanSync()}</div><button class="btn" data-a="wyloguj">Wyloguj</button>
+    <h3 style="margin-top:24px">Powiadomienia</h3><div id="pow">${powHtml()}</div>
     <h3 style="margin-top:24px">Kopia w pliku</h3><div class="maly">Dodatkowe zabezpieczenie, bez zdjęć. Plik nie jest zaszyfrowany, trzymaj go w prywatnym miejscu.</div>
     <button class="btn" data-a="kopia">Zapisz kopię</button><button class="btn" data-a="wczytaj">Wczytaj kopię</button>`);
 }
 async function kopia() {
-  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ, konto: undefined, wyslane: undefined, od: undefined, widziane: undefined, fotoUsun: undefined })], nazwa, { type: 'application/json' });
+  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ, konto: undefined, wyslane: undefined, od: undefined, widziane: undefined, fotoUsun: undefined, doPowiadom: undefined, powOsoba: undefined })], nazwa, { type: 'application/json' });
   try {
     if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [plik] })) await navigator.share({ files: [plik] });
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(plik); a.download = nazwa; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -509,6 +546,7 @@ async function synchronizuj() {
       if (db.konto !== k) return; if (e) throw e;
       cz.forEach(r => db.wyslane[r.id] = r.usuniete ? 'x' : r.zm); zapiszTu();
     }
+    await wyslijPowiadomienia(k); if (db.konto !== k) return;
     sync.blad = await syncFoto(k).catch(() => 'Zdjęcie czeka na wysłanie.');
   } catch (e) { sync.blad = navigator.onLine ? 'Nie udało się połączyć z kontem, spróbuję ponownie.' : 'Brak internetu, wyślę później.'; }
   finally { sync.trwa = false; if (sync.znowu) { sync.znowu = false; planujSync(); } }
@@ -541,6 +579,7 @@ async function wyloguj() {
   await synchronizuj(); let n = doWyslania().length + db.treningi.filter(t => !t.koniec).length;
   for (const t of db.treningi) if (t.foto && (await fotoDaj(t.foto).catch(() => null))?.wyslane === false) n++;
   if (!confirm(n ? `Niewysłane zapisy: ${n}. Po wylogowaniu przepadną. Wylogować mimo to?` : 'Wylogować? Dane znikną z tego telefonu, na koncie zostają.')) return;
+  if (db.powOsoba) await powWylacz();
   clearTimeout(sync.t); przerwaStop(); edycja = null; odczyt = null; db = PUSTA(); nowoscOd = 0; urle.forEach(u => URL.revokeObjectURL(u)); urle.clear(); await wIdb('readwrite', x => x.clear()).catch(() => {}); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
 }
 const celOk = v => { const n = Math.round(liczba(v) || 0); return n >= 1 && n <= 31 ? n : null; };
@@ -555,7 +594,7 @@ const AKCJE = {
     const t = trwajacy(), zrob = t.poz.flatMap(p => p.serie).filter(s => s.ok).length, wpis = t.poz.flatMap(p => p.serie).filter(s => !s.ok).length;
     if (!zrob) return toast('Najpierw odhacz ✓ przynajmniej jedną serię');
     if (wpis && !confirm(`Nieodhaczone serie: ${wpis}. Zakończyć bez nich?`)) return;
-    posprzataj(t); t.koniec = Date.now(); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); poTreningu(t, 'Trening zapisany');
+    posprzataj(t); t.koniec = Date.now(); db.doPowiadom.push(t.id); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); poTreningu(t, 'Trening zapisany');
   },
   'zapisz-edycje': () => { if (!zapiszEdycje()) return; tab = 'miesiac'; rysuj(); scrollTo(0, 0); toast('Zmiany zapisane'); },
   'dodaj-cw': d => { const t = biezacy(); t.poz.push(nowaPoz(d.id, t)); zapisz(); zamknij(); rysuj(); [...document.querySelectorAll('.seria.nagl')].at(-1).closest('.karta').scrollIntoView({ block: 'center' }); },
@@ -591,6 +630,7 @@ const AKCJE = {
     <h3 style="margin-top:20px">Dodaj osobę</h3><form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label><label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label><button class="btn gl">Dodaj</button></form>`),
   przelacz: d => { db.aktywna = d.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
   wczytaj: () => $('#plik').click(),
+  'pow-wlacz': powWlacz, 'pow-wylacz': powWylacz,
   'foto-dodaj': d => { fotoDla = d.id; $('#fotka').click(); },
   'foto-usun': d => { const t = db.treningi.find(x => x.id === d.id); if (!confirm('Usunąć to zdjęcie?')) return; zdejmijFoto(t); zapisz(); rysuj(); poTreningu(t, 'Zdjęcie usunięte'); },
   'foto-duze': d => { if (urle.has(d.foto)) arkusz('Zdjęcie z treningu', `<img class="duze" src="${urle.get(d.foto)}" alt="Zdjęcie z treningu">`); },

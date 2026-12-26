@@ -1,6 +1,6 @@
 // Service Worker, działanie offline
 // Strategia: najpierw sieć (nowa wersja wchodzi od razu), bez zasięgu z pamięci.
-const CACHE = 'zdrowie-dom-v5';
+const CACHE = 'zdrowie-dom-v6';
 const FILES = ['./', './index.html', './style.css', './app.js', './config.js', './vendor/supabase.js', './manifest.json', 
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
@@ -25,4 +25,13 @@ self.addEventListener('fetch', (event) => {
       return resp;
     }).catch(() => caches.match(event.request, { ignoreSearch: true }).then(c => c || caches.match('./index.html')))
   );
+});
+
+self.addEventListener('push', (event) => {
+  let d = {}; try { d = event.data.json(); } catch (e) {}
+  event.waitUntil(self.registration.showNotification(d.tytul || 'Zdrowie', { body: d.tresc || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: d.tag || undefined }));
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(clients.matchAll({ type: 'window' }).then(o => { const w = o.find(x => x.url.startsWith(self.registration.scope)); return w ? w.focus() : clients.openWindow('./'); }));
 });
