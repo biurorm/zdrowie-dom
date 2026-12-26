@@ -1,5 +1,5 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v3';
+const WERSJA = 'v4';
 const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
@@ -181,15 +181,75 @@ function stan(b) {
   const s = b.od != null && b.wynik < b.od ? '↓ poniżej normy' : b.do != null && b.wynik > b.do ? '↑ powyżej normy' : '';
   return `<span class="stan ${s ? 'poza' : ''}">${s || 'w normie'}</span>`;
 }
+// porównanie z poprzednim wynikiem tego samego badania, tylko w tej samej jednostce
+const jed = b => (b.jedn || '').toLowerCase().replace(/\s/g, '').replace(/[µμ]/g, 'u');
+const poprzedni = b => typeof b.wynik !== 'number' ? null : db.badania.filter(x => x.osoba === b.osoba && x.data < b.data && typeof x.wynik === 'number' && goly(x.nazwa) === goly(b.nazwa) && jed(x) === jed(b)).sort((a, c) => c.data.localeCompare(a.data))[0];
+function zmianaTxt(b) {
+  const p = poprzedni(b); if (!p) return '';
+  const r = Math.round((b.wynik - p.wynik) * 1000) / 1000, proc = p.wynik > 0 ? Math.round(r / p.wynik * 100) : 0;
+  return `było ${pl(p.wynik)} (${dzienTxt(p.data)}), ${r ? `${r > 0 ? '+' : '−'}${pl(Math.abs(r))}${proc ? `, ${proc > 0 ? '+' : '−'}${Math.abs(proc)}%` : ''}` : 'bez zmian'}`;
+}
+
+// ---------- odczyt ze zdjęcia lub PDF ----------
+let odczyt = null; // { osoba, stan: 'czyta' | 'gotowe' | 'blad', blad, uwagi, w: [{ tak, data, nazwa, wynik, jedn, od, do, niepewne }] }
+const base64 = b => new Promise((ok, zle) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = zle; r.readAsDataURL(b); });
+async function naPlik(f) {
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return { typ: 'pdf', data: await base64(f) };
+  let bmp; try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { throw new Error('Nie umiem otworzyć tego zdjęcia. Zrób zrzut ekranu i dodaj go.'); }
+  const sk = Math.min(1, 2200 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = Math.round(bmp.width * sk); c.height = Math.round(bmp.height * sk);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  return { typ: 'obraz', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+}
+async function czytajPliki(lista) {
+  const o = odczyt = { osoba: db.aktywna, stan: 'czyta', w: [] }; rysuj();
+  try {
+    if (lista.length > 10) throw new Error('Najwyżej 10 zdjęć naraz.');
+    const pliki = []; for (const f of lista) pliki.push(await naPlik(f));
+    if (pliki.reduce((s, p) => s + p.data.length, 0) > 9e6) throw new Error('Za duże pliki. Dodaj mniej stron naraz.');
+    const { data: s } = await sb.auth.getSession(); if (!s.session) throw new Error('Do odczytu trzeba być zalogowanym i mieć internet.');
+    let r; try { r = await fetch(CFG.supabaseUrl + '/functions/v1/badania', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + s.session.access_token }, body: JSON.stringify({ pliki, znane: [...new Set([...badania().map(b => b.nazwa), ...NAZWY_BADAN])] }) }); }
+    catch (e) { throw new Error('Brak połączenia. Spróbuj, gdy będzie internet.'); }
+    const d = await r.json().catch(() => null);
+    if (r.status === 404) throw new Error('Odczyt nie jest jeszcze włączony w Supabase (funkcja „badania”).');
+    if (!r.ok || !Array.isArray(d?.wyniki)) throw new Error(d?.blad || 'Odczyt się nie udał. Spróbuj ponownie.');
+    if (!d.wyniki.length) throw new Error('Nie widzę tu wyników badań. Zrób wyraźniejsze zdjęcie całej strony.');
+    const t = (x, n) => String(x ?? '').trim().slice(0, n), dt = x => dataOk(x) && x <= iso() ? x : '';
+    o.brakDaty = !dt(d.data); o.uwagi = t(d.uwagi, 200);
+    o.w = d.wyniki.map(x => { const w = { tak: true, data: dt(x.data) || dt(d.data) || iso(), nazwa: t(x.nazwa, 60), wynik: t(x.wynik, 40), jedn: t(x.jednostka, 20), od: t(x.norma_od, 12), do: t(x.norma_do, 12), niepewne: !!x.niepewne }; w.tak = !takiSam(o, w); return w; }).filter(w => w.nazwa && w.wynik);
+    o.stan = 'gotowe';
+  } catch (e) { o.stan = 'blad'; o.blad = e.message; }
+  if (odczyt !== o) return;
+  if (o.stan === 'gotowe' && tab === 'badania' && db.aktywna === o.osoba && $('#arkusz').hidden) { rysuj(); przeglad(); } else { odswiez(); toast(o.stan === 'gotowe' ? 'Wyniki odczytane, sprawdź je w Badaniach' : o.blad); }
+}
+const naBadanie = (o, w) => ({ osoba: o.osoba, data: w.data, nazwa: w.nazwa.trim(), wynik: wynikLiczba(w.wynik) ?? w.wynik.trim(), jedn: w.jedn.trim(), od: wynikLiczba(w.od), do: wynikLiczba(w.do) });
+const zapisany = (o, w) => db.badania.find(b => b.osoba === o.osoba && b.data === w.data && goly(b.nazwa) === goly(w.nazwa.trim()));
+const takiSam = (o, w) => { const z = zapisany(o, w); return !!z && z.wynik === naBadanie(o, w).wynik; };
+const opisOdczytu = w => { const z = zapisany(odczyt, w); return `${w.niepewne ? '<b>Słabo czytelne, porównaj z wydrukiem.</b> ' : ''}${z ? takiSam(odczyt, w) ? 'Już zapisane. ' : `Zastąpi zapisany wynik ${wynikTxt(z)}. ` : ''}${zmianaTxt(naBadanie(odczyt, w))} ${stan(naBadanie(odczyt, w))}`; };
+function przeglad() {
+  const o = odczyt, pole = (i, k, op, w) => `<label>${op} <input data-o="${k}" data-i="${i}" value="${esc(w[k])}" maxlength="${k === 'nazwa' ? 60 : 40}" autocomplete="off"></label>`;
+  arkusz('Sprawdź odczyt', `<div class="maly">Porównaj z wydrukiem i popraw, co trzeba. Zapiszą się tylko zaznaczone.${o.uwagi ? ` Uwaga: ${esc(o.uwagi)}` : ''}</div>
+    ${o.brakDaty ? '<p><b>Nie znalazłem daty badania, ustaw ją.</b></p>' : ''}<label>Data badania <input type="date" id="o-data" value="${o.w[0].data}" max="${iso()}"></label>
+    ${o.w.map((w, i) => `<div class="odcz"><label class="tak"><input type="checkbox" data-o="tak" data-i="${i}" ${w.tak ? 'checked' : ''}> Zapisz${w.data !== o.w[0].data ? `, wynik z ${dzienTxt(w.data)}` : ''}</label>${pole(i, 'nazwa', 'Badanie', w)}
+      <div class="para">${pole(i, 'wynik', 'Wynik', w)}${pole(i, 'jedn', 'Jednostka', w)}</div><div class="para">${pole(i, 'od', 'Norma od', w)}${pole(i, 'do', 'Norma do', w)}</div><div class="maly" data-opis="${i}">${opisOdczytu(w)}</div></div>`).join('')}
+    <button class="btn gl" data-a="zapisz-odczyt">Zapisz zaznaczone</button><button class="btn zle" data-a="odrzuc-odczyt">Odrzuć odczyt</button>`);
+}
+function kartaOdczytu() {
+  const o = odczyt; if (!o || o.osoba !== db.aktywna) return '';
+  if (o.stan === 'czyta') return '<div class="karta" role="status"><h3>Czytam wyniki…</h3><div class="maly">Może to potrwać około minuty. Nie zamykaj aplikacji.</div></div>';
+  if (o.stan === 'blad') return `<div class="karta" role="alert"><h3>Nie udało się odczytać</h3><div class="maly">${esc(o.blad)}</div><button class="btn" data-a="odrzuc-odczyt">Zamknij</button></div>`;
+  return `<div class="karta"><h3>Odczytane, czeka na sprawdzenie</h3><div class="maly">${o.w.length} ${odm(o.w.length, 'wynik', 'wyniki', 'wyników')}. Nic nie jest jeszcze zapisane.</div><button class="btn gl" data-a="przeglad">Sprawdź i zapisz</button></div>`;
+}
 function eBadania() {
   const w = badania(), naj = [...new Map([...w].reverse().map(b => [goly(b.nazwa), b])).values()].sort((a, b) => a.nazwa.localeCompare(b.nazwa, 'pl'));
   const dni = [...new Set(w.map(b => b.data))];
-  return `<button class="btn gl" data-a="nowy-wynik" style="margin:0 0 12px">+ Dodaj wynik</button>
-    <div class="karta"><h3>Ostatnie wyniki</h3>${naj.map(b => `<button class="poz" data-a="badanie" data-n="${esc(b.nazwa)}"><span>${esc(b.nazwa)}<span class="maly">${dzienTxt(b.data)}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}</span></button>`).join('') || '<div class="maly">Przepisz wynik z wydruku razem z normą laboratorium. Przy kolejnym badaniu zobaczysz, jak się zmienia.</div>'}</div>
+  return `${kartaOdczytu()}${odczyt?.stan === 'czyta' ? '' : '<button class="btn gl" data-a="z-pliku" style="margin:0">Dodaj ze zdjęcia lub PDF</button>'}
+    <button class="btn" data-a="nowy-wynik" style="margin:8px 0">Wpisz ręcznie</button>
+    <p class="maly" style="margin:0 0 12px">Zdjęcie czyta AI (Claude). Aplikacja nie zapisuje pliku, tylko wyniki. Możesz zasłonić nazwisko i PESEL.</p>
+    <div class="karta"><h3>Ostatnie wyniki</h3>${naj.map(b => `<button class="poz" data-a="badanie" data-n="${esc(b.nazwa)}"><span>${esc(b.nazwa)}<span class="maly">${dzienTxt(b.data)}${zmianaTxt(b) ? `<br>${zmianaTxt(b)}` : ''}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}</span></button>`).join('') || '<div class="maly">Dodaj pierwszy wydruk. Przy kolejnym badaniu zobaczysz, co się zmieniło.</div>'}</div>
     ${dni.length ? `<div class="karta"><h3>Badania według dat</h3>${dni.map(d => { const n = w.filter(b => b.data === d).length; return `<button class="poz" data-a="badania-dnia" data-d="${d}"><span>${dzienTxt(d)}</span><span class="prawo">${n} ${odm(n, 'wynik', 'wyniki', 'wyników')}</span></button>`; }).join('')}</div>` : ''}
     <p class="maly">„W normie” znaczy tylko tyle, że wynik mieści się w zakresie przepisanym z wydruku. Wyniki omów z lekarzem.</p>`;
 }
-const wierszWyniku = (b, tytul) => `<div class="poz"><span>${tytul}<span class="maly">${normaTxt(b) ? `norma z wydruku: ${normaTxt(b)}` : 'bez normy'}${b.uwagi ? `<br>${esc(b.uwagi)}` : ''}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}<button class="link" data-a="popraw-wynik" data-id="${esc(b.id)}">Popraw</button></span></div>`;
+const wierszWyniku = (b, tytul) => `<div class="poz"><span>${tytul}<span class="maly">${normaTxt(b) ? `norma z wydruku: ${normaTxt(b)}` : 'bez normy'}${zmianaTxt(b) ? `<br>${zmianaTxt(b)}` : ''}${b.uwagi ? `<br>${esc(b.uwagi)}` : ''}</span></span><span class="prawo"><b>${wynikTxt(b)}</b>${stan(b)}<button class="link" data-a="popraw-wynik" data-id="${esc(b.id)}">Popraw</button></span></div>`;
 function formWynik(b, data) {
   arkusz(b ? 'Popraw wynik' : 'Dodaj wynik', `<form data-f="wynik" data-id="${b ? esc(b.id) : ''}"><label>Data badania <input type="date" name="data" value="${b?.data || data || iso()}" max="${iso()}" required></label>
     <label>Badanie <input name="nazwa" id="b-nazwa" list="b-lista" maxlength="60" required autocomplete="off" value="${esc(b?.nazwa)}" placeholder="np. TSH"></label><datalist id="b-lista">${[...new Set([...badania().map(x => x.nazwa), ...NAZWY_BADAN])].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -414,7 +474,7 @@ async function zaloguj(email, haslo) {
 async function wyloguj() {
   await synchronizuj(); const n = doWyslania().length + db.treningi.filter(t => !t.koniec).length;
   if (!confirm(n ? `Niewysłane zapisy: ${n}. Po wylogowaniu przepadną. Wylogować mimo to?` : 'Wylogować? Dane znikną z tego telefonu, na koncie zostają.')) return;
-  clearTimeout(sync.t); przerwaStop(); edycja = null; db = PUSTA(); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
+  clearTimeout(sync.t); przerwaStop(); edycja = null; odczyt = null; db = PUSTA(); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
 }
 const celOk = v => { const n = Math.round(liczba(v) || 0); return n >= 1 && n <= 31 ? n : null; };
 
@@ -464,13 +524,26 @@ const AKCJE = {
     <h3 style="margin-top:20px">Dodaj osobę</h3><form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label><label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label><button class="btn gl">Dodaj</button></form>`),
   przelacz: d => { db.aktywna = d.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
   wczytaj: () => $('#plik').click(),
+  'z-pliku': () => { if (odczyt?.stan === 'gotowe' && !confirm('Poprzedni odczyt nie jest zapisany. Zastąpić go nowym?')) return; $('#wydruk').click(); },
+  przeglad, 'odrzuc-odczyt': () => { if (odczyt?.stan === 'gotowe' && !confirm('Odrzucić ten odczyt?')) return; odczyt = null; if (!$('#arkusz').hidden) zamknij(); rysuj(); },
+  'zapisz-odczyt': () => {
+    const o = odczyt, l = o.w.filter(w => w.tak); if (!l.length) return toast('Zaznacz przynajmniej jeden wynik');
+    for (const w of l) {
+      if (!w.nazwa.trim() || !w.wynik.trim()) return toast('Uzupełnij nazwę i wynik przy zaznaczonych');
+      const b = naBadanie(o, w); if ((w.od.trim() && b.od == null) || (w.do.trim() && b.do == null) || (b.od != null && b.do != null && b.od > b.do)) return toast(`Sprawdź normę: ${w.nazwa}`);
+    }
+    if (new Set(l.map(w => w.data + goly(w.nazwa.trim()))).size < l.length) return toast('Dwa zaznaczone wyniki mają tę samą nazwę i datę');
+    l.forEach(w => { const z = zapisany(o, w), n = { uwagi: '', ...z, ...naBadanie(o, w), id: z?.id || nid(), zm: Date.now() }; if (z) db.badania[db.badania.indexOf(z)] = n; else db.badania.push(n); });
+    odczyt = null; zapisz(); zamknij(); rysuj(); scrollTo(0, 0); toast(`Zapisane: ${l.length} ${odm(l.length, 'wynik', 'wyniki', 'wyników')}`);
+    const d = l[0].data; if (l.some(w => poprzedni(naBadanie(o, w)))) AKCJE['badania-dnia']({ d });
+  },
   'nowy-wynik': d => { formWynik(null, d.d); },
   'popraw-wynik': d => formWynik(db.badania.find(b => b.id === d.id)),
   'usun-wynik': d => { if (confirm('Usunąć ten wynik na stałe?')) { usun('badania', d.id); zapisz(); zamknij(); rysuj(); } },
   'badania-dnia': d => arkusz(`Badania, ${dzienTxt(d.d)}`, badania().filter(b => b.data === d.d).map(b => wierszWyniku(b, esc(b.nazwa))).join('') + `<button class="btn" data-a="nowy-wynik" data-d="${d.d}">+ Dodaj wynik z tego dnia</button>`),
   badanie: d => {
     const h = badanieHist(d.n), o = h[0]; if (!o) return; // wykres tylko z wyników w tej samej jednostce
-    const l = h.filter(b => typeof b.wynik === 'number' && (b.jedn || '') === (o.jedn || '')).reverse();
+    const l = h.filter(b => typeof b.wynik === 'number' && jed(b) === jed(o)).reverse();
     arkusz(o.nazwa, `${l.length > 1 ? wykLinia(l.map(b => ({ data: b.data, y: b.wynik })), o.jedn || '', null, o.od != null || o.do != null ? [o.od, o.do] : null) + '' + (o.od != null || o.do != null ? '<div class="maly">Zielone pole to norma z ostatniego wydruku.</div>' : '') : ''}${h.map(b => wierszWyniku(b, dzienTxt(b.data))).join('')}`);
   },
 };
@@ -514,6 +587,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => { e.preventDefault(); FORMY[e.target.dataset.f]?.(Object.fromEntries(new FormData(e.target, e.submitter)), e.target); });
 document.addEventListener('input', e => {
   const x = e.target, d = x.dataset;
+  if (d.o && odczyt) { const w = odczyt.w[d.i]; w[d.o] = d.o === 'tak' ? x.checked : x.value; $(`[data-opis="${d.i}"]`).innerHTML = opisOdczytu(w); }
   if (x.id === 'szukaj') { szukaj = x.value; listaWyboru(); }
   if (d.s) { biezacy().poz[d.i].serie[d.j][d.s] = liczba(x.value); zapisz(); } // zapis przy każdym znaku, nic nie ginie
 });
@@ -524,6 +598,8 @@ document.addEventListener('change', e => {
     if (o && !p.jedn.value && !p.od.value && !p.do.value) { p.jedn.value = o.jedn || ''; p.od.value = pl(o.od); p.do.value = pl(o.do); toast('Jednostka i norma jak ostatnio, sprawdź z wydrukiem'); }
   }
   if (d.s) x.value = pl(biezacy().poz[d.i].serie[d.j][d.s]);
+  if (x.id === 'o-data' && odczyt) { if (!x.value || x.value > iso()) x.value = odczyt.w[0].data; else { const st = odczyt.w[0].data; odczyt.brakDaty = false; odczyt.w.forEach(w => { if (w.data === st) w.data = x.value; }); przeglad(); } }
+  if (x.id === 'wydruk' && x.files.length) { const l = [...x.files]; x.value = ''; czytajPliki(l); }
   if (d.pole === 'data') { if (x.value && x.value <= iso()) { biezacy().data = x.value; zapisz(); rysuj(); } else x.value = biezacy().data; }
   if (x.id === 'plik' && x.files[0]) x.files[0].text().then(t => { polacz(JSON.parse(t)); edycja = null; zapisz(); zamknij(); rysuj(); toast('Kopia wczytana'); }).catch(() => toast('To nie jest plik kopii z tej aplikacji')).finally(() => x.value = '');
 });

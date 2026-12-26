@@ -71,3 +71,7 @@ label input,label select{margin-top:4px;color:var(--tekst);font-size:16px}
 .stan{font-size:13px;font-weight:600;color:var(--szary);display:block}
 .stan.poza{color:#b91c1c}
 .wykres text.pasn{fill:var(--ok)}
+.odcz{border-top:1px solid var(--linia);margin-top:16px;padding-top:4px}
+.odcz>.maly{margin-top:8px}
+label.tak{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--tekst);font-weight:600}
+label.tak input{width:24px;height:24px;margin:0;accent-color:var(--akcent)}
