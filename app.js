@@ -1,5 +1,6 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v2';
+const WERSJA = 'v3';
+const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
 // [id, nazwa, partia, typ]; typ: sila = kg i powtórzenia, czas = minuty i km. ID są stałe, nie zmieniać.
@@ -59,7 +60,7 @@ function miara(id) {
 }
 
 // ---------- stan ekranu ----------
-let tab = 'trening', edycja = null, miesiac = iso().slice(0, 7), szukaj = '', cel = null;
+let tab = 'trening', edycja = null, miesiac = (iso() < START ? START : iso()).slice(0, 7), szukaj = '', cel = null;
 let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 3000); }
 let powrot = null;
@@ -94,11 +95,12 @@ const powitanie = () => `<div class="karta"><h2>Dziennik zdrowia</h2>
 function eTrening() {
   const t = biezacy();
   if (t) return edytor(t);
-  const lista = moje(), m = lista.filter(x => x.data.startsWith(iso().slice(0, 7))).length, c = osoba().cel;
-  return `<div class="karta"><div class="maly">W tym miesiącu</div>
+  const lista = moje(), przed = Math.round((zIso(START) - zIso(iso())) / 864e5), m = lista.filter(x => x.data >= START && x.data.startsWith(iso().slice(0, 7))).length, c = osoba().cel;
+  return `<div class="karta">${przed > 0 ? `<div class="maly">Start 1 stycznia 2027</div><div class="duza">${przed} <small>${przed === 1 ? 'dzień' : 'dni'} do startu, cel: ${c} w miesiącu</small></div>
+    <div class="maly">Wagę i badania możesz wpisywać już teraz. Trening też, ale nie liczy się do miesiąca.</div>` : `<div class="maly">W tym miesiącu</div>
     <div class="duza">${m} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
     <div class="pasek"><div style="width:${Math.min(100, m / c * 100)}%"></div></div>
-    <div class="maly">${lista[0] ? `Ostatni: ${dzienTxt(lista[0].data)}` : 'Pierwszy trening jeszcze przed Tobą.'}</div>
+    <div class="maly">${lista[0] ? `Ostatni: ${dzienTxt(lista[0].data)}` : 'Pierwszy trening jeszcze przed Tobą.'}</div>`}
     <button class="btn gl" data-a="start">Zacznij trening</button>
     ${lista.length ? '' : '<button class="btn" data-a="start-zestaw">Zacznij z gotową listą na całe ciało</button>'}</div>
     ${lista.length ? `<div class="karta"><h3>Powtórz trening</h3>${lista.slice(0, 5).map(x => `<button class="poz" data-a="powtorz" data-id="${x.id}"><span>${esc(opis(x))}<span class="maly">${dzienTxt(x.data)}</span></span><span class="prawo">↻</span></button>`).join('')}</div>` : ''}`;
@@ -127,7 +129,7 @@ function kartaCw(t, p, i) {
 }
 
 function eMiesiac() {
-  const [r, m] = miesiac.split('-').map(Number), lista = moje(), wM = lista.filter(t => t.data.startsWith(miesiac)), c = osoba().cel;
+  const [r, m] = miesiac.split('-').map(Number), lista = moje().filter(t => t.data >= START), wM = lista.filter(t => t.data.startsWith(miesiac)), c = osoba().cel;
   const pierwszy = (new Date(r, m - 1, 1).getDay() + 6) % 7, ile = new Date(r, m, 0).getDate(), teraz = iso().slice(0, 7);
   let dni = '<span></span>'.repeat(pierwszy);
   for (let d = 1; d <= ile; d++) {
@@ -137,15 +139,15 @@ function eMiesiac() {
   const licz = {}; let serii = 0;
   wM.forEach(t => { new Set(t.poz.map(p => p.cw)).forEach(id => (licz[id] ??= { t: 0, s: 0 }).t++); t.poz.forEach(p => { licz[p.cw].s += p.serie.length; serii += p.serie.length; }); });
   const cwicz = Object.entries(licz).sort((a, b) => b[1].t - a[1].t || b[1].s - a[1].s);
-  const slupki = [...Array(6)].map((_, i) => { const d = new Date(r, m - 6 + i, 1), k = iso(d).slice(0, 7); return { n: d.toLocaleDateString('pl-PL', { month: 'short' }), y: lista.filter(t => t.data.startsWith(k)).length }; });
-  return `<div class="karta"><div class="wiersz"><button class="link" data-a="mies" data-k="-1" aria-label="Poprzedni miesiąc">◀</button>
+  const slupki = [...Array(6)].map((_, i) => { const d = new Date(r, m - 6 + i, 1), k = iso(d).slice(0, 7); return { k, n: d.toLocaleDateString('pl-PL', { month: 'short' }), y: lista.filter(t => t.data.startsWith(k)).length }; }).filter(x => x.k >= START.slice(0, 7));
+  return `<div class="karta"><div class="wiersz"><button class="link" data-a="mies" data-k="-1" aria-label="Poprzedni miesiąc" ${miesiac <= START.slice(0, 7) ? 'disabled style="opacity:.3"' : ''}>◀</button>
     <h2>${new Date(r, m - 1, 1).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })}</h2>
     <button class="link" data-a="mies" data-k="1" aria-label="Następny miesiąc" ${miesiac >= teraz ? 'disabled style="opacity:.3"' : ''}>▶</button></div>
     <div class="kal">${['pn', 'wt', 'śr', 'cz', 'pt', 'so', 'nd'].map(x => `<span class="dn">${x}</span>`).join('')}${dni}</div></div>
     <div class="karta"><div class="duza">${wM.length} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
     <div class="maly">${cwicz.length} ${odm(cwicz.length, 'różne ćwiczenie', 'różne ćwiczenia', 'różnych ćwiczeń')}, ${serii} ${odm(serii, 'seria', 'serie', 'serii')}</div></div>
     <div class="karta"><h3>Ćwiczenia w tym miesiącu</h3>${cwicz.map(([id, x]) => `<button class="poz" data-a="postep" data-id="${esc(id)}"><span>${esc(cw(id).nazwa)}</span><span class="prawo">${x.t} ${x.t === 1 ? 'raz' : 'razy'}<span class="maly">${x.s} ${odm(x.s, 'seria', 'serie', 'serii')}</span></span></button>`).join('') || '<div class="maly">W tym miesiącu nie ma jeszcze treningów.</div>'}</div>
-    <div class="karta"><h3>Treningi, 6 miesięcy</h3>${wykSlupki(slupki)}</div>`;
+    <div class="karta"><h3>Treningi w kolejnych miesiącach</h3>${wykSlupki(slupki)}</div>`;
 }
 
 function eCwiczenia() {
