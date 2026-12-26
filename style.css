@@ -75,3 +75,8 @@ label input,label select{margin-top:4px;color:var(--tekst);font-size:16px}
 .odcz>.maly{margin-top:8px}
 label.tak{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--tekst);font-weight:600}
 label.tak input{width:24px;height:24px;margin:0;accent-color:var(--akcent)}
+.wpis{border-top:1px solid var(--linia);padding:12px 0}
+.nowe{background:var(--akcent);color:#fff;font-weight:700;font-size:12px;border-radius:8px;padding:2px 8px}
+.foto{display:grid;place-items:center;width:100%;aspect-ratio:4/3;margin-top:8px;padding:0;border:0;border-radius:10px;overflow:hidden;background:#e9eae7;color:var(--szary);font-size:14px}
+.foto img{width:100%;height:100%;object-fit:cover}
+img.duze{display:block;width:100%;max-height:72dvh;object-fit:contain}

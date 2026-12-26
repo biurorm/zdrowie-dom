@@ -1,5 +1,5 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v4';
+const WERSJA = 'v5';
 const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
@@ -31,7 +31,7 @@ const odm = (n, a, b, c) => n === 1 ? a : (n % 10 >= 2 && n % 10 <= 4 && !(n % 1
 const treningow = n => `${n} ${odm(n, 'trening', 'treningi', 'treningów')}`;
 
 // ---------- dane ----------
-const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, konto: null, wyslane: {}, od: null });
+const PUSTA = () => ({ v: 1, aktywna: null, osoby: [], cwiczenia: [], treningi: [], wagi: [], badania: [], usuniete: [], przerwa: 90, konto: null, wyslane: {}, od: null, widziane: 0, fotoUsun: [] });
 let db = PUSTA(), zepsute = false;
 try { const s = localStorage.getItem(KLUCZ); if (s) db = { ...PUSTA(), ...JSON.parse(s) }; }
 catch (e) { zepsute = true; }
@@ -103,6 +103,7 @@ function eTrening() {
     <div class="maly">${lista[0] ? `Ostatni: ${dzienTxt(lista[0].data)}` : 'Pierwszy trening jeszcze przed Tobą.'}</div>`}
     <button class="btn gl" data-a="start">Zacznij trening</button>
     ${lista.length ? '' : '<button class="btn" data-a="start-zestaw">Zacznij z gotową listą na całe ciało</button>'}</div>
+    ${tablica()}
     ${lista.length ? `<div class="karta"><h3>Powtórz trening</h3>${lista.slice(0, 5).map(x => `<button class="poz" data-a="powtorz" data-id="${x.id}"><span>${esc(opis(x))}<span class="maly">${dzienTxt(x.data)}</span></span><span class="prawo">↻</span></button>`).join('')}</div>` : ''}`;
 }
 const opis = t => { const p = [...new Set(t.poz.map(p => cw(p.cw).partia))]; return p.join(', ') || 'Trening'; };
@@ -168,6 +169,65 @@ function eWaga() {
     ${w.length ? `<div class="karta"><h3>Pomiary</h3>${[...w].reverse().map(x => `<div class="poz"><span>${dzienTxt(x.data)}</span><span class="prawo"><b>${pl(x.kg)} kg</b> <button class="link" data-a="usun-wage" data-id="${esc(x.id)}" aria-label="Usuń pomiar z ${dzienTxt(x.data)}">Usuń</button></span></div>`).join('')}</div>` : ''}`;
 }
 
+// ---------- tablica i zdjęcia z treningów ----------
+// Zdjęcie leży w IndexedDB telefonu i w prywatnym folderze konta (Storage „zdrowie”), przy treningu jest tylko jego id.
+const idb = new Promise((ok, zle) => { const r = indexedDB.open('zdrowie-foto', 1); r.onupgradeneeded = () => r.result.createObjectStore('foto'); r.onsuccess = () => ok(r.result); r.onerror = () => zle(r.error); });
+idb.catch(() => {});
+const wIdb = async (tryb, fn) => { const d = await idb; return new Promise((ok, zle) => { const t = d.transaction('foto', tryb), r = fn(t.objectStore('foto')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => zle(t.error); }); };
+const fotoDaj = id => wIdb('readonly', s => s.get(id)), fotoWloz = (id, x) => wIdb('readwrite', s => s.put(x, id)), fotoSkasuj = id => wIdb('readwrite', s => s.delete(id)), fotoIds = () => wIdb('readonly', s => s.getAllKeys());
+const sciezka = (id, k = db.konto) => `${k}/${id}.jpg`;
+const urle = new Map(), pobierane = new Set();
+async function fotoUrl(id) {
+  if (urle.has(id)) return urle.get(id);
+  let x = await fotoDaj(id).catch(() => null);
+  if (!x && sb && !pobierane.has(id)) {
+    pobierane.add(id); const k = db.konto;
+    try { const { data } = await sb.storage.from('zdrowie').download(sciezka(id)); if (data && db.konto === k) { x = { blob: data, wyslane: true }; await fotoWloz(id, x).catch(() => {}); } } finally { pobierane.delete(id); }
+  }
+  if (!x) return null; const u = URL.createObjectURL(x.blob); urle.set(id, u); return u;
+}
+function pokazFoto() {
+  document.querySelectorAll('[data-foto]:not([data-gotowe])').forEach(async e => {
+    const u = await fotoUrl(e.dataset.foto).catch(() => null); if (!e.isConnected) return;
+    if (u) { e.dataset.gotowe = 1; e.innerHTML = `<img src="${u}" alt="Zdjęcie z treningu">`; } else e.textContent = 'Zdjęcie jeszcze się nie pobrało';
+  });
+}
+new MutationObserver(pokazFoto).observe(document.body, { childList: true, subtree: true });
+const ramkaFoto = t => t.foto ? `<button class="foto" data-a="foto-duze" data-foto="${esc(t.foto)}" aria-label="Powiększ zdjęcie z treningu">Wczytuję zdjęcie…</button>` : '';
+const przyciskiFoto = t => `${ramkaFoto(t)}<button class="btn" data-a="foto-dodaj" data-id="${esc(t.id)}">${t.foto ? 'Zmień zdjęcie' : 'Dodaj zdjęcie z treningu'}</button>${t.foto ? `<button class="btn" data-a="foto-usun" data-id="${esc(t.id)}">Usuń zdjęcie</button>` : ''}`;
+function zdejmijFoto(t) { if (!t?.foto) return; db.fotoUsun.push(t.foto); fotoSkasuj(t.foto).catch(() => {}); if (urle.has(t.foto)) { URL.revokeObjectURL(urle.get(t.foto)); urle.delete(t.foto); } t.foto = null; t.zm = Date.now(); }
+let fotoDla = null;
+async function dodajFoto(f) {
+  const t = db.treningi.find(x => x.id === fotoDla); if (!t || !f) return;
+  try {
+    const c = await zmniejsz(f, 1280), blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82)), id = nid();
+    await fotoWloz(id, { blob, wyslane: false }).catch(() => { throw new Error('Telefon nie pozwolił zapisać zdjęcia. Zwolnij miejsce i spróbuj ponownie.'); });
+    zdejmijFoto(t); t.foto = id; t.zm = Date.now(); zapisz(); rysuj(); poTreningu(t, 'Zdjęcie dodane');
+  } catch (e) { toast(e.message); }
+}
+async function syncFoto(k) { // osobno od danych: kłopot ze zdjęciem nie wstrzymuje treningów, wagi i badań
+  const s = sb.storage.from('zdrowie'), uzyte = new Set(db.treningi.map(t => t.foto).filter(Boolean)); let blad = '';
+  for (const id of await fotoIds().catch(() => [])) {
+    const x = await fotoDaj(id); if (db.konto !== k) return ''; if (!x || x.wyslane || !uzyte.has(id)) continue;
+    const { error } = await s.upload(sciezka(id, k), x.blob, { contentType: 'image/jpeg' });
+    if (error && !/exists|duplicate/i.test(error.message)) blad = 'Zdjęcie czeka na wysłanie.'; else if (db.konto === k && await fotoDaj(id)) await fotoWloz(id, { ...x, wyslane: true });
+  }
+  if (db.fotoUsun.length && db.konto === k) { const l = [...db.fotoUsun], { error } = await s.remove(l.map(id => sciezka(id, k))); if (!error && db.konto === k) { db.fotoUsun = db.fotoUsun.filter(x => !l.includes(x)); zapiszTu(); } }
+  return blad;
+}
+const imie = id => db.osoby.find(o => o.id === id)?.imie || '';
+const kiedyTxt = d => d === iso() ? 'dziś' : d === iso(new Date(Date.now() - 864e5)) ? 'wczoraj' : dzienTxt(d);
+const skrot = t => { const n = t.poz.reduce((a, p) => a + p.serie.length, 0); return `${opis(t)}, ${n} ${odm(n, 'seria', 'serie', 'serii')}`; };
+let nowoscOd = db.widziane;
+const nowy = t => t.osoba !== db.aktywna && t.koniec > nowoscOd;
+function tablica() {
+  const l = db.treningi.filter(t => t.koniec && imie(t.osoba)).sort((a, b) => b.data.localeCompare(a.data) || b.koniec - a.koniec).slice(0, 10); if (!l.length) return '';
+  const m = iso().slice(0, 7), max = Math.max(...l.map(t => t.koniec)); if (max > db.widziane) { db.widziane = max; zapiszTu(); }
+  const razem = db.osoby.length > 1 && iso() >= START ? `<div class="maly">W tym miesiącu: ${db.osoby.map(o => `${esc(o.imie)} ${db.treningi.filter(t => t.koniec && t.osoba === o.id && t.data >= START && t.data.startsWith(m)).length}`).join(', ')}</div>` : '';
+  return `<div class="karta"><h3>Kto ćwiczył</h3>${razem}${l.map(t => `<div class="wpis"><div class="wiersz"><b>${esc(imie(t.osoba))}</b><span class="maly">${nowy(t) ? '<span class="nowe">Nowe</span> ' : ''}${kiedyTxt(t.data)}</span></div><div class="maly">${esc(skrot(t))}</div>${ramkaFoto(t)}</div>`).join('')}</div>`;
+}
+const poTreningu = (t, tytul) => arkusz(tytul, `<p>${esc(imie(t.osoba))}, ${kiedyTxt(t.data)}: ${esc(skrot(t))}.</p>${przyciskiFoto(t)}<button class="btn gl" data-a="zamknij">Gotowe</button>`);
+
 // ---------- badania ----------
 // Podpowiadamy tylko nazwy. Jednostki i normy są z wydruku, bo każde laboratorium ma własne.
 const NAZWY_BADAN = ['Hemoglobina', 'Erytrocyty', 'Leukocyty', 'Płytki krwi', 'Hematokryt', 'Glukoza', 'Hemoglobina glikowana (HbA1c)', 'Insulina', 'Cholesterol całkowity', 'Cholesterol LDL', 'Cholesterol HDL', 'Trójglicerydy', 'TSH', 'FT3', 'FT4', 'ALT', 'AST', 'GGTP', 'Bilirubina całkowita', 'Kreatynina', 'eGFR', 'Mocznik', 'Kwas moczowy', 'CRP', 'OB', 'Żelazo', 'Ferrytyna', 'Witamina D (25-OH)', 'Witamina B12', 'Kwas foliowy', 'Magnez', 'Potas', 'Sód', 'Wapń', 'PSA', 'Testosteron', 'Ciśnienie skurczowe', 'Ciśnienie rozkurczowe', 'Tętno spoczynkowe'];
@@ -193,11 +253,14 @@ function zmianaTxt(b) {
 // ---------- odczyt ze zdjęcia lub PDF ----------
 let odczyt = null; // { osoba, stan: 'czyta' | 'gotowe' | 'blad', blad, uwagi, w: [{ tak, data, nazwa, wynik, jedn, od, do, niepewne }] }
 const base64 = b => new Promise((ok, zle) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = zle; r.readAsDataURL(b); });
+async function zmniejsz(f, max) {
+  let bmp; try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { throw new Error('Nie umiem otworzyć tego zdjęcia. Zrób zrzut ekranu i dodaj go.'); }
+  const sk = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = Math.round(bmp.width * sk); c.height = Math.round(bmp.height * sk);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close(); return c;
+}
 async function naPlik(f) {
   if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return { typ: 'pdf', data: await base64(f) };
-  let bmp; try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { throw new Error('Nie umiem otworzyć tego zdjęcia. Zrób zrzut ekranu i dodaj go.'); }
-  const sk = Math.min(1, 2200 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = Math.round(bmp.width * sk); c.height = Math.round(bmp.height * sk);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  const c = await zmniejsz(f, 2200);
   return { typ: 'obraz', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
 }
 async function czytajPliki(lista) {
@@ -315,7 +378,8 @@ async function ekranWlaczony() { // telefon nie gaśnie w trakcie treningu
   try { blokada = await navigator.wakeLock.request('screen'); blokada.addEventListener('release', () => blokada = null); } catch (e) {}
   blokadaTrwa = false;
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; ekranWlaczony(); planujSync(0); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { nowoscOd = db.widziane; return; } ekranWlaczony(); planujSync(0); });
+setInterval(() => { if (!document.hidden) planujSync(0); }, 60000); // trening drugiej osoby pojawia się sam
 window.addEventListener('online', () => planujSync(0));
 
 // ---------- akcje ----------
@@ -342,7 +406,7 @@ function listaWyboru() {
 }
 function pokazTrening(t) {
   return `<div class="karta"><b>${dzienTxt(t.data)}</b>${t.poz.map(p => `<div class="poz"><span>${esc(cw(p.cw).nazwa)}<span class="maly">${serieTxt(p.serie, cw(p.cw).typ)}</span></span></div>`).join('')}
-    <div class="para"><button class="btn" data-a="edytuj" data-id="${t.id}">Popraw</button><button class="btn zle" data-a="usun-trening" data-id="${t.id}">Usuń</button></div></div>`;
+    ${przyciskiFoto(t)}<div class="para"><button class="btn" data-a="edytuj" data-id="${t.id}">Popraw</button><button class="btn zle" data-a="usun-trening" data-id="${t.id}">Usuń</button></div></div>`;
 }
 function ustawienia() {
   const o = osoba();
@@ -351,11 +415,11 @@ function ustawienia() {
     <label>Przerwa między seriami <select name="przerwa">${[[0, 'bez odliczania'], [60, '1 minuta'], [90, '1,5 minuty'], [120, '2 minuty'], [180, '3 minuty']].map(([v, n]) => `<option value="${v}" ${db.przerwa === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <button class="btn gl">Zapisz ustawienia</button></form>
     <h3 style="margin-top:24px">Konto</h3><div class="maly">${stanSync()}</div><button class="btn" data-a="wyloguj">Wyloguj</button>
-    <h3 style="margin-top:24px">Kopia w pliku</h3><div class="maly">Dodatkowe zabezpieczenie. Plik nie jest zaszyfrowany, trzymaj go w prywatnym miejscu.</div>
+    <h3 style="margin-top:24px">Kopia w pliku</h3><div class="maly">Dodatkowe zabezpieczenie, bez zdjęć. Plik nie jest zaszyfrowany, trzymaj go w prywatnym miejscu.</div>
     <button class="btn" data-a="kopia">Zapisz kopię</button><button class="btn" data-a="wczytaj">Wczytaj kopię</button>`);
 }
 async function kopia() {
-  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ, konto: undefined, wyslane: undefined, od: undefined })], nazwa, { type: 'application/json' });
+  const nazwa = `zdrowie-kopia-${iso()}.json`, plik = new File([JSON.stringify({ ...db, app: KLUCZ, konto: undefined, wyslane: undefined, od: undefined, widziane: undefined, fotoUsun: undefined })], nazwa, { type: 'application/json' });
   try {
     if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [plik] })) await navigator.share({ files: [plik] });
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(plik); a.download = nazwa; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -366,7 +430,7 @@ const tekst = (x, n) => typeof x === 'string' && x.length > 0 && x.length <= n, 
 const DOBRE = {
   osoby: x => tekst(x.imie, 20) && x.cel >= 1 && x.cel <= 31 && licz0(x.celWaga),
   cwiczenia: x => tekst(x.nazwa, 60) && PARTIE.includes(x.partia) && ['sila', 'czas'].includes(x.typ),
-  treningi: x => idOk(x.osoba) && dataOk(x.data) && typeof x.start === 'number' && Array.isArray(x.poz) && x.poz.every(p => idOk(p.cw) && Array.isArray(p.serie) && p.serie.every(s => licz0(s.a) && licz0(s.b))),
+  treningi: x => idOk(x.osoba) && dataOk(x.data) && typeof x.start === 'number' && (x.foto == null || idOk(x.foto)) && Array.isArray(x.poz) && x.poz.every(p => idOk(p.cw) && Array.isArray(p.serie) && p.serie.every(s => licz0(s.a) && licz0(s.b))),
   wagi: x => idOk(x.osoba) && dataOk(x.data) && typeof x.kg === 'number' && x.kg >= 30 && x.kg <= 300,
   badania: x => idOk(x.osoba) && dataOk(x.data) && tekst(x.nazwa, 60) && (Number.isFinite(x.wynik) || tekst(x.wynik, 40)) && ['od', 'do'].every(k => x[k] == null || Number.isFinite(x[k])) && ['jedn', 'uwagi'].every(k => x[k] == null || (typeof x[k] === 'string' && x[k].length <= 200)),
 };
@@ -436,14 +500,16 @@ async function synchronizuj() {
     if (data.session.user.id !== k) return;
     if (sync.login) { sync.login = false; odswiez(); }
     const w = await pobierzWiersze(db.od); if (db.konto !== k) return;
-    const zmiana = zastosuj(w); zapiszTu(); if (zmiana) odswiez();
+    const znane = new Set(db.treningi.map(t => t.id)), zmiana = zastosuj(w); zapiszTu(); if (zmiana) odswiez();
+    const swiezy = db.treningi.filter(t => !znane.has(t.id) && t.osoba !== db.aktywna && t.koniec > nowoscOd).sort((a, b) => b.koniec - a.koniec)[0];
+    if (swiezy) toast(`${imie(swiezy.osoba)}: nowy trening`);
     const wys = doWyslania();
     for (let i = 0; i < wys.length; i += 200) {
       const cz = wys.slice(i, i + 200), { error: e } = await sb.from('zdrowie_rekordy').upsert(cz.map(r => ({ ...r, user_id: k })), { onConflict: 'user_id,id' });
       if (db.konto !== k) return; if (e) throw e;
       cz.forEach(r => db.wyslane[r.id] = r.usuniete ? 'x' : r.zm); zapiszTu();
     }
-    sync.blad = '';
+    sync.blad = await syncFoto(k).catch(() => 'Zdjęcie czeka na wysłanie.');
   } catch (e) { sync.blad = navigator.onLine ? 'Nie udało się połączyć z kontem, spróbuję ponownie.' : 'Brak internetu, wyślę później.'; }
   finally { sync.trwa = false; if (sync.znowu) { sync.znowu = false; planujSync(); } }
 }
@@ -468,13 +534,14 @@ async function zaloguj(email, haslo) {
         db.osoby = db.osoby.filter(x => x !== o); if (db.aktywna === o.id) db.aktywna = r.id;
       }
     }
-    db.konto = id; sync.login = false; zastosuj(w); zapiszTu();
+    db.konto = id; sync.login = false; zastosuj(w); nowoscOd = db.widziane = Math.max(db.widziane, ...db.treningi.map(t => t.koniec || 0)); zapiszTu();
   } catch (e) { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); throw e; }
 }
 async function wyloguj() {
-  await synchronizuj(); const n = doWyslania().length + db.treningi.filter(t => !t.koniec).length;
+  await synchronizuj(); let n = doWyslania().length + db.treningi.filter(t => !t.koniec).length;
+  for (const t of db.treningi) if (t.foto && (await fotoDaj(t.foto).catch(() => null))?.wyslane === false) n++;
   if (!confirm(n ? `Niewysłane zapisy: ${n}. Po wylogowaniu przepadną. Wylogować mimo to?` : 'Wylogować? Dane znikną z tego telefonu, na koncie zostają.')) return;
-  clearTimeout(sync.t); przerwaStop(); edycja = null; odczyt = null; db = PUSTA(); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
+  clearTimeout(sync.t); przerwaStop(); edycja = null; odczyt = null; db = PUSTA(); nowoscOd = 0; urle.forEach(u => URL.revokeObjectURL(u)); urle.clear(); await wIdb('readwrite', x => x.clear()).catch(() => {}); localStorage.removeItem(KLUCZ); await sb?.auth.signOut({ scope: 'local' }).catch(() => {}); sync.login = false; sync.blad = ''; zamknij(); rysuj();
 }
 const celOk = v => { const n = Math.round(liczba(v) || 0); return n >= 1 && n <= 31 ? n : null; };
 
@@ -488,7 +555,7 @@ const AKCJE = {
     const t = trwajacy(), zrob = t.poz.flatMap(p => p.serie).filter(s => s.ok).length, wpis = t.poz.flatMap(p => p.serie).filter(s => !s.ok).length;
     if (!zrob) return toast('Najpierw odhacz ✓ przynajmniej jedną serię');
     if (wpis && !confirm(`Nieodhaczone serie: ${wpis}. Zakończyć bez nich?`)) return;
-    posprzataj(t); t.koniec = Date.now(); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); toast('Trening zapisany');
+    posprzataj(t); t.koniec = Date.now(); przerwaStop(); zapisz(); rysuj(); scrollTo(0, 0); poTreningu(t, 'Trening zapisany');
   },
   'zapisz-edycje': () => { if (!zapiszEdycje()) return; tab = 'miesiac'; rysuj(); scrollTo(0, 0); toast('Zmiany zapisane'); },
   'dodaj-cw': d => { const t = biezacy(); t.poz.push(nowaPoz(d.id, t)); zapisz(); zamknij(); rysuj(); [...document.querySelectorAll('.seria.nagl')].at(-1).closest('.karta').scrollIntoView({ block: 'center' }); },
@@ -511,7 +578,7 @@ const AKCJE = {
   mies: d => { const [r, m] = miesiac.split('-').map(Number); miesiac = iso(new Date(r, m - 1 + +d.k, 1)).slice(0, 7); rysuj(); },
   dzien: d => arkusz('Trening', moje().filter(t => t.data === d.d).map(pokazTrening).join('')),
   edytuj: d => { edycja = JSON.parse(JSON.stringify(db.treningi.find(t => t.id === d.id))); tab = 'trening'; zamknij(); przerwaStop(); rysuj(); scrollTo(0, 0); },
-  'usun-trening': d => { if (confirm('Usunąć ten trening na stałe?')) { usun('treningi', d.id); zapisz(); zamknij(); rysuj(); } },
+  'usun-trening': d => { if (confirm('Usunąć ten trening na stałe?')) { zdejmijFoto(db.treningi.find(t => t.id === d.id)); usun('treningi', d.id); zapisz(); zamknij(); rysuj(); } },
   postep: d => {
     const c = cw(d.id), m = miara(d.id), h = historia(d.id); if (!h.length) return;
     arkusz(c.nazwa, `<div class="maly">Rekord</div><div class="duza">${pl(Math.max(...m.pkt.map(p => p.y)))} <small>${m.jedn}</small></div>
@@ -524,6 +591,9 @@ const AKCJE = {
     <h3 style="margin-top:20px">Dodaj osobę</h3><form data-f="osoba"><label>Imię <input name="imie" maxlength="20" required autocomplete="off"></label><label>Ile treningów w miesiącu? <input name="cel" inputmode="numeric" value="12" required></label><button class="btn gl">Dodaj</button></form>`),
   przelacz: d => { db.aktywna = d.id; edycja = null; przerwaStop(); zapisz(); zamknij(); rysuj(); },
   wczytaj: () => $('#plik').click(),
+  'foto-dodaj': d => { fotoDla = d.id; $('#fotka').click(); },
+  'foto-usun': d => { const t = db.treningi.find(x => x.id === d.id); if (!confirm('Usunąć to zdjęcie?')) return; zdejmijFoto(t); zapisz(); rysuj(); poTreningu(t, 'Zdjęcie usunięte'); },
+  'foto-duze': d => { if (urle.has(d.foto)) arkusz('Zdjęcie z treningu', `<img class="duze" src="${urle.get(d.foto)}" alt="Zdjęcie z treningu">`); },
   'z-pliku': () => { if (odczyt?.stan === 'gotowe' && !confirm('Poprzedni odczyt nie jest zapisany. Zastąpić go nowym?')) return; $('#wydruk').click(); },
   przeglad, 'odrzuc-odczyt': () => { if (odczyt?.stan === 'gotowe' && !confirm('Odrzucić ten odczyt?')) return; odczyt = null; if (!$('#arkusz').hidden) zamknij(); rysuj(); },
   'zapisz-odczyt': () => {
@@ -599,6 +669,7 @@ document.addEventListener('change', e => {
   }
   if (d.s) x.value = pl(biezacy().poz[d.i].serie[d.j][d.s]);
   if (x.id === 'o-data' && odczyt) { if (!x.value || x.value > iso()) x.value = odczyt.w[0].data; else { const st = odczyt.w[0].data; odczyt.brakDaty = false; odczyt.w.forEach(w => { if (w.data === st) w.data = x.value; }); przeglad(); } }
+  if (x.id === 'fotka' && x.files[0]) { const f = x.files[0]; x.value = ''; dodajFoto(f); }
   if (x.id === 'wydruk' && x.files.length) { const l = [...x.files]; x.value = ''; czytajPliki(l); }
   if (d.pole === 'data') { if (x.value && x.value <= iso()) { biezacy().data = x.value; zapisz(); rysuj(); } else x.value = biezacy().data; }
   if (x.id === 'plik' && x.files[0]) x.files[0].text().then(t => { polacz(JSON.parse(t)); edycja = null; zapisz(); zamknij(); rysuj(); toast('Kopia wczytana'); }).catch(() => toast('To nie jest plik kopii z tej aplikacji')).finally(() => x.value = '');
