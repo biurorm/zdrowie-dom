@@ -1,5 +1,5 @@
 // Zdrowie: treningi, waga, wyniki badań. Dane w telefonie (działa bez zasięgu) i na koncie Supabase, każdy widzi tylko swoje.
-const WERSJA = 'v7';
+const WERSJA = 'v8';
 const START = '2027-01-01'; // od tego dnia liczą się treningi w miesiącu (Rafał 26.12.2026)
 const KLUCZ = 'zdrowie-dom';
 const PARTIE = ['Nogi i pośladki', 'Klatka', 'Plecy', 'Barki', 'Ręce', 'Brzuch', 'Kardio', 'Inne'];
@@ -143,7 +143,7 @@ function eMiesiac() {
   const slupki = [...Array(6)].map((_, i) => { const d = new Date(r, m - 6 + i, 1), k = iso(d).slice(0, 7); return { k, n: d.toLocaleDateString('pl-PL', { month: 'short' }), y: lista.filter(t => t.data.startsWith(k)).length }; }).filter(x => x.k >= START.slice(0, 7));
   return `<div class="karta"><div class="wiersz"><button class="link" data-a="mies" data-k="-1" aria-label="Poprzedni miesiąc" ${miesiac <= START.slice(0, 7) ? 'disabled style="opacity:.3"' : ''}>◀</button>
     <h2>${new Date(r, m - 1, 1).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })}</h2>
-    <button class="link" data-a="mies" data-k="1" aria-label="Następny miesiąc" ${miesiac >= teraz ? 'disabled style="opacity:.3"' : ''}>▶</button></div>
+    <button class="link" data-a="mies" data-k="1" aria-label="Następny miesiąc" ${miesiac >= teraz ? 'disabled style="opacity:.3"' : ''}>▸</button></div>
     <div class="kal">${['pn', 'wt', 'śr', 'cz', 'pt', 'so', 'nd'].map(x => `<span class="dn">${x}</span>`).join('')}${dni}</div></div>
     <div class="karta"><div class="duza">${wM.length} <small>z ${c} ${odm(c, 'treningu', 'treningów', 'treningów')}</small></div>
     <div class="maly">${cwicz.length} ${odm(cwicz.length, 'różne ćwiczenie', 'różne ćwiczenia', 'różnych ćwiczeń')}, ${serii} ${odm(serii, 'seria', 'serie', 'serii')}</div></div>
